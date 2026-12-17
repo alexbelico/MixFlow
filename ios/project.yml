@@ -1,0 +1,72 @@
+name: MixFlow
+options:
+  bundleIdPrefix: com.alexbelico
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+settings:
+  base:
+    MARKETING_VERSION: "1.1"
+    CURRENT_PROJECT_VERSION: "2"
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SDKROOT: iphoneos
+    SUPPORTS_MACCATALYST: NO
+    ENABLE_BITCODE: NO
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: ""
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+    AD_HOC_CODE_SIGNING_ALLOWED: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    CLANG_ENABLE_MODULES: YES
+    GENERATE_INFOPLIST_FILE: NO
+targets:
+  MixFlow:
+    type: application
+    platform: iOS
+    sources:
+      - path: MixFlow
+      - path: Sources/MixFlowCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alexbelico.mixflow
+        PRODUCT_NAME: MixFlow
+        INFOPLIST_FILE: MixFlow/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: MixFlow/Engine/MixFlow-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/ThirdParty/ffmpeg/include
+        LIBRARY_SEARCH_PATHS:
+          - $(SRCROOT)/ThirdParty/ffmpeg/lib
+        OTHER_LDFLAGS:
+          - -Wl,-force_load,$(SRCROOT)/ThirdParty/ffmpeg/lib/libavfilter.a
+          - -Wl,-force_load,$(SRCROOT)/ThirdParty/ffmpeg/lib/libavformat.a
+          - -Wl,-force_load,$(SRCROOT)/ThirdParty/ffmpeg/lib/libavcodec.a
+          - -Wl,-force_load,$(SRCROOT)/ThirdParty/ffmpeg/lib/libswresample.a
+          - -Wl,-force_load,$(SRCROOT)/ThirdParty/ffmpeg/lib/libavutil.a
+        OTHER_CFLAGS:
+          - -Wno-shorten-64-to-32
+          - -Wno-unused-function
+        DEAD_CODE_STRIPPING: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        ENABLE_BITCODE: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        DEVELOPMENT_TEAM: ""
+        ARCHS: arm64
+        ONLY_ACTIVE_ARCH: NO
+        VALID_ARCHS: arm64
+schemes:
+  MixFlow:
+    build:
+      targets:
+        MixFlow: all
+    archive:
+      config: Release
