@@ -108,6 +108,78 @@ final class StemLogicTests: XCTestCase {
         XCTAssertEqual(filters, ["equalizer=f=3500:t=q:w=1:g=0.70"])
     }
 
+    func testRenderPlanExcludesReferenceAndAppliesEdits() {
+        let heavy = StemLogic.Measure(sub: 0.13, lowmid: 0.27, presence: 0.26, high: 0.17, lra: 15, crestDB: 20, rmsDB: -20)
+        let vocal = StemLogic.StemSource(id: "v", name: "voz principal.wav", category: .leadVerse, reference: false,
+                                         offsetSeconds: 0.04, measure: heavy)
+        let backs = StemLogic.StemSource(id: "b", name: "backs.wav", category: .backs, reference: false, measure: heavy)
+        var beat = StemLogic.StemSource(id: "beat", name: "beat.wav", category: .beat, reference: false,
+                                        measure: StemLogic.Measure(rmsDB: -12))
+        let guide = StemLogic.StemSource(id: "ref", name: "guia mezcla.wav", category: .leadVerse, reference: true,
+                                         measure: StemLogic.Measure(sub: 0.4, lowmid: 0.4, presence: 0.4, high: 0.4, lra: 18, crestDB: 20, rmsDB: -6))
+        let planned = StemLogic.plan([vocal, backs, beat, guide])
+        XCTAssertEqual(planned.filter(\.included).map(\.name), ["voz principal.wav", "backs.wav", "beat.wav"])
+        XCTAssertEqual(planned.first { $0.id == "ref" }?.included, false)
+        XCTAssertEqual(planned.first { $0.id == "ref" }?.summary, "referencia, no se mezcla")
+        XCTAssertFalse(planned.first { $0.id == "ref" }?.filters.contains { $0.contains("highpass") || $0.contains("acompressor") } ?? true)
+        let vocalFilters = planned.first { $0.id == "v" }?.filters ?? []
+        XCTAssertTrue(vocalFilters.contains("adelay=40:all=1"))
+        XCTAssertTrue(vocalFilters.contains("highpass=f=80"))
+        XCTAssertTrue(vocalFilters.contains("equalizer=f=300:t=q:w=1.2:g=-1.5"))
+        XCTAssertTrue(vocalFilters.contains("deesser=i=0.55:m=0.5:f=0.55:s=o"))
+        XCTAssertTrue(vocalFilters.contains("acompressor=threshold=-18dB:ratio=2.50:attack=20:release=180:makeup=1"))
+        XCTAssertEqual(planned.first { $0.id == "v" }?.summary,
+                       "adelay=40:all=1, HPF 80 Hz, -1.5 dB en 300 Hz, -1.2 dB en 3.5 kHz, de-esser, compresión 2.50:1")
+        XCTAssertEqual(planned.first { $0.id == "beat" }?.filters, ["volume=0.50118723"])
+        XCTAssertEqual(planned.first { $0.id == "beat" }?.summary, "solo volumen 0.50118723")
+
+        beat.edit.mute = true
+        var mutedVocal = vocal
+        mutedVocal.edit.mute = true
+        let allMuted = StemLogic.plan([mutedVocal, StemLogic.StemSource(id: "b", name: "backs.wav", category: .backs, reference: false, edit: StemLogic.Edit(mute: true)), beat, guide])
+        XCTAssertTrue(allMuted.allSatisfy { !$0.included })
+        XCTAssertEqual(allMuted.filter { $0.id != "ref" }.map(\.filters), [["volume=0"], ["volume=0"], ["volume=0"]])
+
+        var soloBeat = beat
+        soloBeat.edit.mute = false
+        soloBeat.edit.solo = true
+        let isolated = StemLogic.plan([vocal, backs, soloBeat, guide])
+        XCTAssertEqual(isolated.filter(\.included).map(\.id), ["beat"])
+        XCTAssertEqual(isolated.first { $0.id == "v" }?.filters, ["volume=0"])
+
+        let phrase = StemLogic.interpret(raw: "bajale al beat", tracks: [("beat.wav", .beat), ("voz principal.wav", .leadVerse)],
+                                         last: nil, current: StemLogic.Edit())
+        XCTAssertEqual(phrase?.edit.gain ?? 99, -1.5, accuracy: 0.0001)
+        var phrased = StemLogic.StemSource(id: "beat", name: "beat.wav", category: .beat, reference: false,
+                                           measure: StemLogic.Measure(rmsDB: -20))
+        phrased.edit = phrase!.edit
+        let afterPhrase = StemLogic.plan([phrased, vocal])
+        let expectedVolume = "volume=\(MixLogic.fixed(pow(10, -1.5 / 20), 8))"
+        XCTAssertTrue(afterPhrase.first { $0.id == "beat" }?.filters.contains(expectedVolume) ?? false)
+        let bright = StemLogic.interpret(raw: "más brillo en los adlibs", tracks: [("adlibs.wav", .adlibs)], last: nil, current: StemLogic.Edit())
+        var adlib = StemLogic.StemSource(id: "a", name: "adlibs.wav", category: .adlibs, reference: false)
+        adlib.edit = bright!.edit
+        let brightPlan = StemLogic.plan([adlib])
+        XCTAssertEqual(brightPlan.first?.filters, ["equalizer=f=3500:t=q:w=1:g=0.70"])
+        XCTAssertEqual(brightPlan.first?.summary, "brillo 0.70 dB")
+        let processed = StemLogic.auditionFilters(vocal, processed: true)
+        let original = StemLogic.auditionFilters(vocal, processed: false)
+        XCTAssertEqual(original, ["adelay=40:all=1"])
+        XCTAssertTrue(processed.contains("highpass=f=80"))
+        XCTAssertTrue(processed.contains("acompressor=threshold=-18dB:ratio=2.50:attack=20:release=180:makeup=1"))
+        XCTAssertEqual(StemLogic.auditionFilters(guide, processed: true), [])
+
+        var preview = StemLogic.PreviewPair()
+        preview.commit(path: "PREVIEW_01.wav", acceptingFirst: true)
+        XCTAssertEqual(preview.firstAccepted, "PREVIEW_01.wav")
+        XCTAssertEqual(preview.latest, "PREVIEW_01.wav")
+        XCTAssertTrue(preview.sameFile)
+        preview.commit(path: "ADJ_bajale.wav", acceptingFirst: false)
+        XCTAssertEqual(preview.firstAccepted, "PREVIEW_01.wav")
+        XCTAssertEqual(preview.latest, "ADJ_bajale.wav")
+        XCTAssertFalse(preview.sameFile)
+    }
+
     /// Irregular 20 ms amplitudes. `shiftFrames` > 0 makes the source late.
     private func coded(shiftFrames: Int) -> [Float] {
         let code: [Float] = [0.1, 0.9, 0.2, 0.8, 0.15, 0.95, 0.3, 0.7, 0.05, 0.85,

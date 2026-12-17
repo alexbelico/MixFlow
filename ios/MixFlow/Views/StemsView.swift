@@ -52,11 +52,11 @@ struct StemsReferenceView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Elige un archivo de referencia para alinear, o sigue sin referencia. Si el score es bajo, MixFlow pedirá el desplazamiento en ms.")
+            Text("El archivo que elijas se usa solo para calcular el offset. No se mezcla, no se escucha y no se exporta. Sin referencia no alinea.")
                 .font(.system(size: 15))
                 .foregroundColor(Theme.muted)
             ForEach(session.stemTracks) { track in
-                TouchButton(title: track.name, filled: track.id == session.stemRefID) {
+                TouchButton(title: "\(track.name) · no se mezcla", filled: track.id == session.stemRefID || track.isAlignmentReference) {
                     session.chooseStemReference(track.id)
                 }
             }
@@ -71,7 +71,7 @@ struct StemsOffsetView: View {
     var body: some View {
         let track = session.stemTracks.first { $0.id == session.stemFocus }
         VStack(alignment: .leading, spacing: 12) {
-            Text("La correlación de \(track?.name ?? "este stem") quedó en \(scoreText(track?.alignScore)). No se inventa un offset. Escribe milisegundos: positivo retrasa el stem, negativo lo recorta.")
+            Text("La correlación de \(track?.name ?? "este stem") quedó en \(scoreText(track.flatMap(\.alignScore))). No se inventa un offset. Escribe milisegundos: positivo retrasa el stem, negativo lo recorta.")
                 .font(.system(size: 15))
                 .foregroundColor(Theme.muted)
             TextField("ms", text: $session.stemOffsetText)
@@ -164,25 +164,26 @@ struct StemsDeskView: View {
     }
 
     private var mixable: [StemTrack] {
-        session.stemTracks.filter { $0.category != nil && $0.category != .reference }
+        session.stemTracks.filter { $0.category != nil && $0.category != .reference && !$0.isAlignmentReference }
     }
 
     private var stemList: some View {
         VStack(spacing: 8) {
             ForEach(mixable) { track in
-                Button(action: { session.stemFocus = track.id }) {
-                    HStack {
+                VStack(alignment: .leading, spacing: 8) {
+                    Button(action: { session.stemFocus = track.id }) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(track.name).font(.system(size: 15, weight: .semibold)).foregroundColor(.white).lineLimit(1)
-                            Text(line(track)).font(.system(size: 12)).foregroundColor(Theme.muted).lineLimit(2)
+                            Text(line(track)).font(.system(size: 12)).foregroundColor(Theme.muted).lineLimit(3)
                         }
-                        Spacer(minLength: 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(12)
-                    .frame(minHeight: 52)
-                    .background(session.stemFocus == track.id ? Theme.redDeep : Theme.card)
+                    .buttonStyle(.plain)
+                    listenButtons(track)
                 }
-                .buttonStyle(.plain)
+                .padding(12)
+                .frame(minHeight: 52)
+                .background(session.stemFocus == track.id ? Theme.redDeep : Theme.card)
             }
         }
     }
@@ -197,9 +198,14 @@ struct StemsDeskView: View {
 
     private func mixerRow(_ track: StemTrack) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(track.category?.shortLabel ?? track.name)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Theme.red)
+            Text(track.name)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.white)
+                .lineLimit(1)
+            Text("\(track.category?.shortLabel ?? "") · \(line(track))")
+                .font(.system(size: 12))
+                .foregroundColor(Theme.muted)
+                .lineLimit(3)
             Slider(value: gainBinding(track), in: -12...12, step: 0.5)
             HStack(spacing: 8) {
                 Button(track.edit.mute ? "MUTE" : "Mute") { session.stemFocus = track.id; session.nudgeStem(track.id, mute: !track.edit.mute) }
@@ -210,6 +216,7 @@ struct StemsDeskView: View {
                     .font(.system(size: 13))
                     .foregroundColor(Theme.muted)
             }
+            listenButtons(track)
         }
         .padding(12)
         .background(Theme.card)
@@ -219,14 +226,22 @@ struct StemsDeskView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let track = mixable.first(where: { $0.id == session.stemFocus }) ?? mixable.first {
                 Text(track.name).font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
-                Text("Brillo").font(.system(size: 13)).foregroundColor(Theme.muted)
-                Slider(value: brightBinding(track), in: -3...3, step: 0.1)
-                Text("Cuerpo").font(.system(size: 13)).foregroundColor(Theme.muted)
-                Slider(value: bodyBinding(track), in: -3...3, step: 0.1)
-                Text(recipeLine(track))
-                    .font(.system(size: 12, design: .monospaced))
+                Text(line(track))
+                    .font(.system(size: 12))
                     .foregroundColor(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
+                if track.category?.isVocal == true {
+                    Text("Brillo (agudos)").font(.system(size: 13)).foregroundColor(Theme.muted).padding(.top, 8)
+                    Slider(value: brightBinding(track), in: -3...3, step: 0.1)
+                    Text("Cuerpo (graves-medios)").font(.system(size: 13)).foregroundColor(Theme.muted)
+                    Slider(value: bodyBinding(track), in: -3...3, step: 0.1)
+                } else {
+                    Text("Beat y efectos solo llevan volumen. El brillo y los graves-medios están en las voces.")
+                        .font(.system(size: 14))
+                        .foregroundColor(Theme.muted)
+                        .padding(.top, 8)
+                }
+                listenButtons(track).padding(.top, 8)
             }
         }
         .padding(12)
@@ -250,36 +265,66 @@ struct StemsDeskView: View {
         VStack(spacing: 8) {
             if width >= 760 {
                 HStack(spacing: 8) {
-                    TouchButton(title: "Preview", filled: true) { session.previewStemDesk() }
-                    TouchButton(title: session.stemHearingA ? "Oír B" : "⇄  A/B") { session.toggleStemAB() }
-                    TouchButton(title: "Undo") { session.undoStemDesk() }
+                    TouchButton(title: "Renderizar y oír", filled: true) { session.previewStemDesk() }
+                    TouchButton(title: "A · primera") { session.playStemAB(first: true) }
+                    TouchButton(title: "B · última") { session.playStemAB(first: false) }
                 }
                 HStack(spacing: 8) {
                     TouchButton(title: "Reproducir") { session.playStemPreview() }
                     TouchButton(title: "Detener") { session.playback.stop() }
+                    TouchButton(title: "Undo") { session.undoStemDesk() }
                     TouchButton(title: "Aceptar", filled: true) { session.acceptStems() }
                 }
             } else {
-                TouchButton(title: "Preview", filled: true) { session.previewStemDesk() }
-                TouchButton(title: session.stemHearingA ? "Oír B" : "⇄  A/B") { session.toggleStemAB() }
-                TouchButton(title: "Undo") { session.undoStemDesk() }
+                TouchButton(title: "Renderizar y oír", filled: true) { session.previewStemDesk() }
+                TouchButton(title: "A · primera") { session.playStemAB(first: true) }
+                TouchButton(title: "B · última") { session.playStemAB(first: false) }
                 TouchButton(title: "Reproducir") { session.playStemPreview() }
                 TouchButton(title: "Detener") { session.playback.stop() }
+                TouchButton(title: "Undo") { session.undoStemDesk() }
                 TouchButton(title: "Aceptar", filled: true) { session.acceptStems() }
+            }
+            Text("A es la primera mezcla. B y Reproducir tocan la última. Un fader, mute o una frase vuelven a renderizar y suenan solos.")
+                .font(.system(size: 12))
+                .foregroundColor(Theme.muted2)
+            if !session.stemFilterLog.isEmpty {
+                Text(session.stemFilterLog)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    private func line(_ track: StemTrack) -> String {
-        let ms = Int((track.offsetSeconds * 1000).rounded())
-        let fix = StemLogic.correctiveFilters(category: track.category ?? .efectos, measure: track.measure)
-        let summary = fix.isEmpty ? "sin corrección" : "\(fix.count) correcciones"
-        return "\(track.category?.shortLabel ?? "") · \(summary) · \(ms) ms · score \(String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), track.alignScore))"
+    private func listenButtons(_ track: StemTrack) -> some View {
+        HStack(spacing: 8) {
+            Button("Original") { session.auditionStem(track.id, processed: false) }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Theme.btn)
+                .buttonStyle(.plain)
+            Button("Procesado") { session.auditionStem(track.id, processed: true) }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Theme.redDeep)
+                .buttonStyle(.plain)
+        }
     }
 
-    private func recipeLine(_ track: StemTrack) -> String {
-        let filters = StemLogic.correctiveFilters(category: track.category ?? .efectos, measure: track.measure)
-        return filters.isEmpty ? "Sin EQ ni compresión automática." : filters.joined(separator: "\n")
+    private func line(_ track: StemTrack) -> String {
+        let planned = StemLogic.plan(session.stemTracks.map {
+            StemLogic.StemSource(id: $0.id.uuidString, name: $0.name, category: $0.category,
+                                 reference: $0.isAlignmentReference || $0.category == .reference,
+                                 offsetSeconds: $0.offsetSeconds, measure: $0.measure, edit: $0.edit)
+        })
+        let summary = planned.first { $0.id == track.id.uuidString }?.summary ?? "sin cambios"
+        guard track.alignMeasured, let score = track.alignScore else {
+            return "\(summary) · sin alinear"
+        }
+        let ms = Int((track.offsetSeconds * 1000).rounded())
+        return String(format: "%@ · %+d ms · score %.2f", summary, ms, score)
     }
 
     private func gainBinding(_ track: StemTrack) -> Binding<Double> {

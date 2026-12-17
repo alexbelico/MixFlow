@@ -67,8 +67,14 @@ final class SessionModel: ObservableObject {
     @Published var stemFocus: UUID?
     @Published var stemOffsetText = "0"
     @Published var stemHearingA = false
+    @Published var stemFilterLog = ""
+    @Published var stemRefID: UUID?
     var masteringStems = false
-    var stemRefID: UUID?
+    var stemRenderTicket = 0
+    var stemPlayAfterRender = false
+    var stemRenderAgain = false
+    var stemAudition = 0
+    var stemAB = StemLogic.PreviewPair()
     var stemBaseURL: URL?
     var stemProcessed: [URL] = []
     var stemHistory: [StemDeskSnapshot] = []
@@ -129,6 +135,12 @@ final class SessionModel: ObservableObject {
         stemTab = 0
         stemHearingA = false
         stemFocus = nil
+        stemFilterLog = ""
+        stemAB = StemLogic.PreviewPair()
+        stemRenderTicket += 1
+        stemPlayAfterRender = false
+        stemRenderAgain = false
+        stemAudition += 1
     }
 
     func beginImport() {

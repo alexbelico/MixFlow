@@ -248,6 +248,121 @@ enum StemLogic {
             + userFilters(category: category, edit: edit, silent: silent, autoCutDB: cut)
     }
 
+    /// One row of the desk, before any file is touched. `reference` wins over category,
+    /// so a guide classified as a vocal still stays out of the mix.
+    struct StemSource: Equatable {
+        var id: String
+        var name: String
+        var category: Category?
+        var reference: Bool
+        var offsetSeconds: Double = 0
+        var measure = Measure()
+        var edit = Edit()
+    }
+
+    struct PlannedStem: Equatable {
+        var id: String
+        var name: String
+        var category: Category?
+        var included: Bool
+        var filters: [String]
+        var summary: String
+    }
+
+    /// A is the first mix after the loudness choice. Later desk renders replace B only.
+    struct PreviewPair: Equatable {
+        var firstAccepted: String?
+        var latest: String?
+        var sameFile: Bool { firstAccepted != nil && firstAccepted == latest }
+
+        mutating func commit(path: String, acceptingFirst: Bool) {
+            if acceptingFirst || firstAccepted == nil { firstAccepted = path }
+            latest = path
+        }
+    }
+
+    static func plan(_ tracks: [StemSource]) -> [PlannedStem] {
+        let mixable = tracks.filter { !$0.reference && $0.category != nil && $0.category != .reference }
+        let anySolo = mixable.contains { $0.edit.solo }
+        let vocalMedian = median(mixable.filter { $0.category?.isVocal == true }.map(\.measure.rmsDB))
+        return tracks.map { track in
+            let blocked = track.reference || track.category == nil || track.category == .reference
+            if blocked {
+                let summary = (track.reference || track.category == .reference) ? "referencia, no se mezcla" : "sin categoría"
+                return PlannedStem(id: track.id, name: track.name, category: track.category,
+                                   included: false, filters: [], summary: summary)
+            }
+            let silent = track.edit.mute || (anySolo && !track.edit.solo)
+            let filters = stemFilters(category: track.category!, measure: track.measure, edit: track.edit,
+                                      offsetSeconds: track.offsetSeconds, vocalMedian: vocalMedian, silent: false)
+            if silent {
+                return PlannedStem(id: track.id, name: track.name, category: track.category,
+                                   included: false, filters: ["volume=0"], summary: "en mute")
+            }
+            return PlannedStem(id: track.id, name: track.name, category: track.category,
+                               included: true, filters: filters,
+                               summary: describe(category: track.category!, filters: filters))
+        }
+    }
+
+    /// Original is alignment only, so the toggle compares tone and not a different start time.
+    static func auditionFilters(_ track: StemSource, processed: Bool) -> [String] {
+        guard let category = track.category, category != .reference, !track.reference else { return [] }
+        if !processed { return alignmentFilters(offsetSeconds: track.offsetSeconds) }
+        var edit = track.edit
+        edit.mute = false
+        edit.solo = false
+        return stemFilters(category: category, measure: track.measure, edit: edit,
+                           offsetSeconds: track.offsetSeconds, vocalMedian: nil, silent: false)
+    }
+
+    static func describe(category: Category, filters: [String]) -> String {
+        if category == .beat || category == .efectos {
+            if let volume = filters.first(where: { $0.hasPrefix("volume=") }) {
+                return "solo volumen \(volume.replacingOccurrences(of: "volume=", with: ""))"
+            }
+            return "sin cambios"
+        }
+        var parts: [String] = []
+        for filter in filters {
+            if filter.hasPrefix("highpass=f=") {
+                parts.append("HPF \(filter.replacingOccurrences(of: "highpass=f=", with: "")) Hz")
+            } else if filter.hasPrefix("equalizer=f=300") {
+                parts.append("\(gainText(filter)) en 300 Hz")
+            } else if filter.hasPrefix("equalizer=f=3500") && filter.contains("w=1.1") {
+                parts.append("\(gainText(filter)) en 3.5 kHz")
+            } else if filter.hasPrefix("equalizer=f=3500") {
+                parts.append("brillo \(gainText(filter))")
+            } else if filter.hasPrefix("equalizer=f=180") {
+                parts.append("graves-medios \(gainText(filter))")
+            } else if filter.hasPrefix("deesser=") {
+                parts.append("de-esser")
+            } else if filter.hasPrefix("acompressor=") {
+                parts.append("compresión \(ratioText(filter)):1")
+            } else if filter.hasPrefix("volume=") {
+                parts.append("volumen \(filter.replacingOccurrences(of: "volume=", with: ""))")
+            } else if filter.hasPrefix("adelay=") {
+                parts.append(filter)
+            } else if filter.hasPrefix("atrim=") {
+                parts.append(filter)
+            }
+        }
+        return parts.isEmpty ? "sin cambios" : parts.joined(separator: ", ")
+    }
+
+    private static func gainText(_ filter: String) -> String {
+        guard let range = filter.range(of: "g=") else { return filter }
+        let rest = filter[range.upperBound...]
+        let number = rest.prefix { $0 == "-" || $0 == "+" || $0 == "." || $0.isNumber }
+        return "\(number) dB"
+    }
+
+    private static func ratioText(_ filter: String) -> String {
+        guard let range = filter.range(of: "ratio=") else { return "?" }
+        let rest = filter[range.upperBound...]
+        return String(rest.prefix { $0 == "." || $0.isNumber })
+    }
+
     /// PC `feedback_instruction` / `resolve_target`, mapped onto the iOS categories.
     static func interpret(raw: String, tracks: [(name: String, category: Category)], last: Category?, current: Edit) -> Phrase? {
         let low = MixLogic.normalizeInstruction(raw)

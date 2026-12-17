@@ -5,8 +5,10 @@ struct StemTrack: Identifiable {
     var url: URL
     var name: String
     var category: StemLogic.Category?
+    var isAlignmentReference = false
     var offsetSeconds = 0.0
-    var alignScore = 1.0
+    var alignScore: Double?
+    var alignMeasured = false
     var needsManual = false
     var analysis: MixAnalysis?
     var edit = StemLogic.Edit()
@@ -42,7 +44,7 @@ extension SessionModel {
         for url in audio {
             let accessing = url.startAccessingSecurityScopedResource()
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-            let dest = inbox.appendingPathComponent(safeFile(url.lastPathComponent))
+            let dest = inbox.appendingPathComponent("\(UUID().uuidString)-\(safeFile(url.lastPathComponent))")
             do {
                 if FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.removeItem(at: dest) }
                 try FileManager.default.copyItem(at: url, to: dest)
@@ -50,7 +52,9 @@ extension SessionModel {
                 fail("No se pudo copiar \(url.lastPathComponent).")
                 return
             }
-            tracks.append(StemTrack(url: dest, name: url.lastPathComponent, category: StemLogic.classify(fileName: url.lastPathComponent)))
+            let category = StemLogic.classify(fileName: url.lastPathComponent)
+            tracks.append(StemTrack(url: dest, name: url.lastPathComponent, category: category,
+                                    isAlignmentReference: category == .reference))
         }
         job += 1
         masteringStems = true
@@ -70,7 +74,9 @@ extension SessionModel {
     func assignStem(_ id: UUID, _ category: StemLogic.Category) {
         guard let index = stemTracks.firstIndex(where: { $0.id == id }) else { return }
         stemTracks[index].category = category
+        stemTracks[index].isAlignmentReference = category == .reference
         if category == .reference { stemRefID = id }
+        else if stemRefID == id { stemRefID = stemTracks.first { $0.isAlignmentReference }?.id }
     }
 
     func continueStemsReview() {
@@ -87,6 +93,9 @@ extension SessionModel {
 
     func chooseStemReference(_ id: UUID?) {
         if let id {
+            for index in stemTracks.indices {
+                stemTracks[index].isAlignmentReference = stemTracks[index].id == id || stemTracks[index].category == .reference
+            }
             assignStem(id, .reference)
             stemRefID = id
             runAlignment()
@@ -95,7 +104,8 @@ extension SessionModel {
             stemTracks.indices.forEach {
                 stemTracks[$0].offsetSeconds = 0
                 stemTracks[$0].needsManual = false
-                stemTracks[$0].alignScore = 1
+                stemTracks[$0].alignMeasured = false
+                stemTracks[$0].alignScore = nil
             }
             analyzeStems()
         }
@@ -124,27 +134,30 @@ extension SessionModel {
 
     func chooseStemLoudness(_ value: Double?) {
         target = value
+        stemPlayAfterRender = false
         renderStemDesk(tag: "PREVIEW_01", keepBase: true)
     }
 
     func submitStemFeedback() {
         let raw = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
-        let tracks = stemTracks.filter { $0.category != nil && $0.category != .reference }.map { ($0.name, $0.category!) }
+        let tracks = stemTracks.filter { $0.category != nil && $0.category != .reference && !$0.isAlignmentReference }.map { ($0.name, $0.category!) }
         let last = stemTracks.first { $0.id == stemFocus }?.category
-        let current = stemTracks.first { $0.id == stemFocus }?.edit ?? StemLogic.Edit()
-        guard let phrase = StemLogic.interpret(raw: raw, tracks: tracks, last: last, current: current) else {
+        guard let located = StemLogic.interpret(raw: raw, tracks: tracks, last: last, current: StemLogic.Edit()) else {
             fail("No pude ver a qué stem va:\n\"\(raw)\"\nPrueba: “bájale al beat”, “súbele a la voz”, “más brillo en los adlibs”.")
             return
         }
-        guard let index = indexForPhrase(phrase) else {
-            fail("No hay un stem en \(phrase.category.rawValue).")
+        guard let index = indexForPhrase(located) else {
+            fail("No hay un stem en \(located.category.rawValue).")
             return
         }
+        guard let phrase = StemLogic.interpret(raw: raw, tracks: tracks, last: last, current: stemTracks[index].edit) else { return }
         pushHistory()
         stemTracks[index].edit = phrase.edit
         stemFocus = stemTracks[index].id
         feedback = ""
+        stemRenderTicket += 1
+        stemPlayAfterRender = true
         renderStemDesk(tag: "ADJ_\(safeTag(raw))", keepBase: false)
     }
 
@@ -155,11 +168,29 @@ extension SessionModel {
         if let body { stemTracks[index].edit.body = body }
         if let mute { stemTracks[index].edit.mute = mute }
         if let solo { stemTracks[index].edit.solo = solo }
+        scheduleStemRender()
     }
 
     func previewStemDesk() {
+        stemRenderTicket += 1
+        stemPlayAfterRender = true
         pushHistory()
         renderStemDesk(tag: "KNOB_\(stemHistory.count)", keepBase: false)
+    }
+
+    func scheduleStemRender() {
+        stemPlayAfterRender = true
+        stemRenderTicket += 1
+        let ticket = stemRenderTicket
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard let self, ticket == self.stemRenderTicket else { return }
+            if self.busy {
+                self.stemRenderAgain = true
+                return
+            }
+            self.pushHistory()
+            self.renderStemDesk(tag: "KNOB_\(self.stemHistory.count)", keepBase: false)
+        }
     }
 
     func undoStemDesk() {
@@ -177,17 +208,55 @@ extension SessionModel {
     }
 
     func playStemPreview() {
-        let url = stemHearingA ? stemBaseURL : currentURL
-        guard let url else { return }
-        playback.load(url)
+        stemHearingA = false
+        guard let currentURL else { return }
+        playback.load(currentURL)
         playback.play(from: 0, volume: 1)
     }
 
-    func toggleStemAB() {
-        guard let base = stemBaseURL, let current = currentURL else { return }
-        stemHearingA.toggle()
-        playback.load(stemHearingA ? base : current)
+    func playStemAB(first: Bool) {
+        if first && stemAB.sameFile {
+            fail("A y B todavía son el mismo audio. Mueve un fader o escribe una frase para generar B.")
+            return
+        }
+        let path = first ? stemAB.firstAccepted : stemAB.latest
+        guard let path else { return }
+        stemHearingA = first
+        playback.load(URL(fileURLWithPath: path))
         playback.play(from: 0, volume: 1)
+    }
+
+    func auditionStem(_ id: UUID, processed: Bool) {
+        guard let source = stemSources().first(where: { $0.id == id.uuidString }),
+              let track = stemTracks.first(where: { $0.id == id }),
+              !source.reference else { return }
+        stemPlayAfterRender = false
+        stemAudition += 1
+        let token = stemAudition
+        let filters = StemLogic.auditionFilters(source, processed: processed)
+        if filters.isEmpty {
+            playback.load(track.url)
+            playback.play(from: 0, volume: 1)
+            return
+        }
+        let dir = prepareStemWork()
+        guard let dir else { return }
+        let out = dir.appendingPathComponent("audition-\(token).wav")
+        let chain = filters.joined(separator: ",")
+        let rate = selectedRate
+        backend.resetCancel()
+        backend.perform { [backend] in
+            try backend.render(input: track.url, output: out, filter: chain, sampleRate: rate, onFraction: nil)
+            return out
+        } completion: { [weak self] result in
+            guard let self, self.stemAudition == token else { return }
+            if case .success(let url) = result {
+                self.playback.load(url)
+                self.playback.play(from: 0, volume: 1)
+            } else if case .failure(let error) = result {
+                self.fail(error.localizedDescription)
+            }
+        }
     }
 
     func acceptStems() {
@@ -240,7 +309,7 @@ extension SessionModel {
             analyzeStems()
             return
         }
-        let others = stemTracks.filter { $0.id != refID && $0.category != .reference }
+        let others = stemTracks.filter { $0.id != refID && !$0.isAlignmentReference && $0.category != .reference }
         job += 1
         let token = job
         screen = .processing
@@ -271,6 +340,7 @@ extension SessionModel {
                 for report in reports {
                     guard let index = self.stemTracks.firstIndex(where: { $0.id == report.0 }) else { continue }
                     self.stemTracks[index].alignScore = report.2
+                    self.stemTracks[index].alignMeasured = true
                     if StemLogic.needsManual(score: report.2) {
                         self.stemTracks[index].offsetSeconds = 0
                         self.stemTracks[index].needsManual = true
@@ -301,7 +371,7 @@ extension SessionModel {
     }
 
     private func analyzeStems() {
-        let pending = stemTracks.filter { $0.category != .reference }
+        let pending = stemTracks.filter { $0.category != .reference && !$0.isAlignmentReference }
         guard !pending.isEmpty else {
             fail("No quedaron stems para mezclar.")
             screen = .stemsReview
@@ -348,47 +418,71 @@ extension SessionModel {
         }
     }
 
-    private func renderStemDesk(tag: String, keepBase: Bool) {
-        let mixable = stemTracks.filter { $0.category != nil && $0.category != .reference }
-        guard !mixable.isEmpty, let dir = prepareStemWork() else { return }
-        let vocal = StemLogic.median(mixable.filter { $0.category?.isVocal == true }.map { $0.measure.rmsDB })
-        let anySolo = mixable.contains { $0.edit.solo }
-        let plan: [(StemTrack, [String], Bool)] = mixable.map { track in
-            let silent = track.edit.mute || (anySolo && !track.edit.solo)
-            let filters = StemLogic.stemFilters(category: track.category!, measure: track.measure, edit: track.edit,
-                                                offsetSeconds: track.offsetSeconds, vocalMedian: vocal, silent: silent)
-            return (track, filters, silent)
+    private func stemSources() -> [StemLogic.StemSource] {
+        stemTracks.map {
+            StemLogic.StemSource(id: $0.id.uuidString, name: $0.name, category: $0.category,
+                                 reference: $0.isAlignmentReference || $0.category == .reference,
+                                 offsetSeconds: $0.offsetSeconds, measure: $0.measure, edit: $0.edit)
         }
+    }
+
+    private func renderStemDesk(tag: String, keepBase: Bool) {
+        let planned = StemLogic.plan(stemSources())
+        let audible = planned.filter(\.included)
+        guard planned.contains(where: { $0.category != nil }) else { return }
+        guard let dir = prepareStemWork() else { return }
+        let lines = planned.map { item in
+            "\(item.name): \(item.included ? item.summary : item.summary) [\(item.filters.joined(separator: " | "))]"
+        }
+        stemFilterLog = lines.joined(separator: "\n")
+        print("STEMS plan\n\(stemFilterLog)")
+        let byID = Dictionary(uniqueKeysWithValues: stemTracks.map { ($0.id.uuidString, $0) })
         job += 1
         let token = job
         playback.stop()
         screen = .processing
-        stage = "Mezclando stems…"
+        stage = audible.isEmpty ? "Todo en mute…" : "Mezclando stems…"
         step = 7
         fraction = 0.4
         detail = tag
         busy = true
         let rate = selectedRate
         let wanted = target
+        let playAfter = stemPlayAfterRender
         backend.resetCancel()
-        backend.perform { [backend] () -> (PreviewPayload, [Float], [URL]) in
+        backend.perform { [backend] () -> (URL, [Float], [URL]) in
+            if audible.isEmpty {
+                let seed = planned.compactMap { byID[$0.id] }.first { $0.category != .reference && !$0.isAlignmentReference }
+                guard let seed else { throw MixError("No hay stems para mezclar.") }
+                let silent = dir.appendingPathComponent("\(tag)_silence.wav")
+                try backend.render(input: seed.url, output: silent, filter: "volume=0", sampleRate: rate, onFraction: nil)
+                let heard = dir.appendingPathComponent("heard-\(UUID().uuidString).wav")
+                try FileManager.default.copyItem(at: silent, to: heard)
+                return (heard, [], [])
+            }
             var rendered: [URL] = []
             var kept: [URL] = []
-            for (index, item) in plan.enumerated() {
+            for (index, item) in audible.enumerated() {
+                guard let track = byID[item.id] else { continue }
                 let out = dir.appendingPathComponent(String(format: "%@_%02d.wav", tag, index + 1))
-                let chain = item.1.isEmpty ? "anull" : item.1.joined(separator: ",")
-                try backend.render(input: item.0.url, output: out, filter: chain, sampleRate: rate, onFraction: nil)
+                let chain = item.filters.isEmpty ? "anull" : item.filters.joined(separator: ",")
+                print("STEMS render \(track.name) \(chain)")
+                try backend.render(input: track.url, output: out, filter: chain, sampleRate: rate, onFraction: nil)
                 rendered.append(out)
-                if !item.2 { kept.append(out) }
+                kept.append(out)
             }
+            guard !rendered.isEmpty else { throw MixError("No hay stems para mezclar.") }
             let mixed = dir.appendingPathComponent("\(tag)_mix.wav")
             try backend.amix(inputs: rendered, output: mixed, sampleRate: rate)
             let mixAnalysis = try backend.analyze(mixed, onFraction: nil)
             let master = MixLogic.adaptiveMixFilters(mixAnalysis.snapshot)
             let payload = try MixPipeline.build(source: mixed, directory: dir, filters: master, tag: tag, target: wanted,
                                                 sampleRate: rate, backend: backend) { _ in }
-            let peaks = backend.waveform(payload.url, bins: 160)
-            return (payload, peaks, kept)
+            let heard = dir.appendingPathComponent("heard-\(UUID().uuidString).wav")
+            if FileManager.default.fileExists(atPath: heard.path) { try FileManager.default.removeItem(at: heard) }
+            try FileManager.default.copyItem(at: payload.url, to: heard)
+            let peaks = backend.waveform(heard, bins: 160)
+            return (heard, peaks, kept)
         } completion: { [weak self] result in
             guard let self, self.job == token else { return }
             self.busy = false
@@ -398,17 +492,28 @@ extension SessionModel {
                 self.fail(error.localizedDescription)
                 self.screen = self.currentURL == nil ? .stemsLoudness : .stemsDesk
             case .success(let packed):
-                self.currentURL = packed.0.url
+                self.stemAB.commit(path: packed.0.path, acceptingFirst: keepBase)
+                self.stemBaseURL = self.stemAB.firstAccepted.map { URL(fileURLWithPath: $0) }
+                self.currentURL = URL(fileURLWithPath: self.stemAB.latest ?? packed.0.path)
                 self.stemProcessed = packed.2
                 self.peaks = packed.1
-                if keepBase || self.stemBaseURL == nil { self.stemBaseURL = packed.0.url }
                 self.pending = false
                 self.stage = "Mesa STEMS"
                 self.step = 8
                 self.fraction = 0.85
-                self.detail = packed.0.url.lastPathComponent
+                self.detail = self.currentURL?.lastPathComponent ?? tag
                 self.screen = .stemsDesk
                 self.stemHearingA = false
+                if playAfter, let latest = self.currentURL {
+                    self.stemPlayAfterRender = false
+                    self.playback.load(latest)
+                    self.playback.play(from: 0, volume: 1)
+                }
+            }
+            if self.stemRenderAgain {
+                self.stemRenderAgain = false
+                self.stemPlayAfterRender = true
+                self.renderStemDesk(tag: "KNOB_\(self.stemHistory.count)", keepBase: false)
             }
         }
     }
@@ -441,8 +546,8 @@ extension SessionModel {
     }
 
     private func indexForPhrase(_ phrase: StemLogic.Phrase) -> Int? {
-        if let name = phrase.fileName, let index = stemTracks.firstIndex(where: { $0.name == name }) { return index }
-        return stemTracks.firstIndex { $0.category == phrase.category }
+        if let name = phrase.fileName, let index = stemTracks.firstIndex(where: { $0.name == name && !$0.isAlignmentReference && $0.category != .reference }) { return index }
+        return stemTracks.firstIndex { $0.category == phrase.category && !$0.isAlignmentReference }
     }
 
     private func safeTag(_ instruction: String) -> String {

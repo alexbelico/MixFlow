@@ -19,6 +19,7 @@ final class AudioPlayback: ObservableObject {
 
     func load(_ url: URL) {
         stop()
+        player = nil
         player = try? AVAudioPlayer(contentsOf: url)
         player?.prepareToPlay()
         duration = player?.duration ?? 0
