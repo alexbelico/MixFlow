@@ -136,7 +136,7 @@ final class FFmpegBackend: MixLogic.AudioBackend {
         var pointers: [UnsafePointer<CChar>?] = owned.map { UnsafePointer($0) }
         var err = [CChar](repeating: 0, count: 2048)
         let rc: Int32 = output.path.withCString { out in
-            pointers.withUnsafeBufferPointer { buf in
+            pointers.withUnsafeMutableBufferPointer { buf in
                 err.withUnsafeMutableBufferPointer { ebuf in
                     mf_amix(buf.baseAddress, Int32(inputs.count), out, Int32(sampleRate), ebuf.baseAddress, Int32(ebuf.count))
                 }
