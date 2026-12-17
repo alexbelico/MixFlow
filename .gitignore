@@ -10,3 +10,12 @@ MixFlow_Output/
 *.log
 .DS_Store
 Thumbs.db
+
+# iOS build products. FFmpeg for device is produced by the IPA workflow, not committed.
+ios/ThirdParty/ffmpeg/
+ios/build/
+ios/DerivedData/
+ios/*.xcodeproj/
+ios/*.xcworkspace/
+*.ipa
+*.xcarchive

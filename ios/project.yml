@@ -1,0 +1,112 @@
+name: MixFlow
+options:
+  bundleIdPrefix: com.alexbelico
+  deploymentTarget:
+    iOS: "16.0"
+    macOS: "13.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: ""
+    DEVELOPMENT_TEAM: ""
+    ENABLE_BITCODE: NO
+    SUPPORTS_MACCATALYST: NO
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+    SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+configs:
+  Debug: debug
+  Release: release
+targets:
+  MixFlow:
+    type: application
+    platform: iOS
+    sources:
+      - path: MixFlow
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alexbelico.mixflow
+        PRODUCT_NAME: MixFlow
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: MixFlow/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: MixFlow/FFmpeg/MixFlow-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/MixFlow/FFmpeg
+          - $(SRCROOT)/MixFlow/DSP
+          - $(SRCROOT)/ThirdParty/ffmpeg/include
+        OTHER_LDFLAGS:
+          - $(inherited)
+          - -force_load
+          - $(SRCROOT)/ThirdParty/ffmpeg/lib/libavformat.a
+          - -force_load
+          - $(SRCROOT)/ThirdParty/ffmpeg/lib/libavcodec.a
+          - -force_load
+          - $(SRCROOT)/ThirdParty/ffmpeg/lib/libavfilter.a
+          - -force_load
+          - $(SRCROOT)/ThirdParty/ffmpeg/lib/libswresample.a
+          - -force_load
+          - $(SRCROOT)/ThirdParty/ffmpeg/lib/libavutil.a
+          - -framework
+          - CoreFoundation
+          - -framework
+          - CoreMedia
+          - -framework
+          - CoreVideo
+          - -framework
+          - AudioToolbox
+          - -framework
+          - VideoToolbox
+          - -lc++
+        CLANG_CXX_LANGUAGE_STANDARD: gnu++17
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    preBuildScripts:
+      - name: Require FFmpeg iOS libraries
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          LIB="${SRCROOT}/ThirdParty/ffmpeg/lib/libavfilter.a"
+          if [ ! -f "$LIB" ]; then
+            echo "error: FFmpeg iOS libraries are missing. Run ios/scripts/build-ffmpeg-ios.sh before building."
+            exit 1
+          fi
+  MixFlowCoreTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: MixFlowTests
+      - path: MixFlow/Engine/MixLogic.swift
+      - path: MixFlow/DSP
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alexbelico.mixflow.tests
+        GENERATE_INFOPLIST_FILE: YES
+        MACOSX_DEPLOYMENT_TARGET: "13.0"
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        SWIFT_OBJC_BRIDGING_HEADER: MixFlowTests/Bridging.h
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/MixFlow/DSP
+schemes:
+  MixFlow:
+    build:
+      targets:
+        MixFlow: all
+    run:
+      config: Release
+    archive:
+      config: Release
+  MixFlowCoreTests:
+    build:
+      targets:
+        MixFlowCoreTests: [test]
+    test:
+      targets:
+        - MixFlowCoreTests

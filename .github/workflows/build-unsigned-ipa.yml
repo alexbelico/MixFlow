@@ -1,0 +1,77 @@
+name: Build Unsigned IPA
+
+# Manual only. Nothing in this workflow runs on push.
+on:
+  workflow_dispatch:
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache FFmpeg 8.1.1 iOS arm64
+        uses: actions/cache@v4
+        with:
+          path: ios/ThirdParty/ffmpeg
+          key: ffmpeg-8.1.1-ios-arm64-lgpl-audio-v1-${{ hashFiles('ios/scripts/build-ffmpeg-ios.sh') }}
+
+      - name: Build FFmpeg if the cache is empty
+        run: bash ios/scripts/build-ffmpeg-ios.sh
+
+      - name: Install XcodeGen 2.44.1
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip
+          rm -rf /tmp/xcodegen-extract
+          mkdir -p /tmp/xcodegen-extract
+          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen-extract
+          BIN="$(find /tmp/xcodegen-extract -type f -name xcodegen | head -1)"
+          mkdir -p "$HOME/.local/bin"
+          cp "$BIN" "$HOME/.local/bin/xcodegen"
+          chmod +x "$HOME/.local/bin/xcodegen"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/xcodegen" --version
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build unsigned app
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project ios/MixFlow.xcodeproj \
+            -scheme MixFlow \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ios/build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+          APP="$(find ios/build/DerivedData/Build/Products/Release-iphoneos -name 'MixFlow.app' -type d | head -1)"
+          test -d "$APP"
+          if codesign -d "$APP" >/dev/null 2>&1; then
+            codesign --remove-signature "$APP"
+          fi
+          if codesign -d "$APP" >/dev/null 2>&1; then
+            echo "error: MixFlow.app is still signed" >&2
+            exit 1
+          fi
+          rm -rf ios/build/Payload
+          mkdir -p ios/build/Payload
+          cp -R "$APP" ios/build/Payload/
+          rm -f MixFlow-unsigned.ipa
+          (cd ios/build && zip -qry "$GITHUB_WORKSPACE/MixFlow-unsigned.ipa" Payload)
+          unzip -t MixFlow-unsigned.ipa >/dev/null
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: MixFlow-unsigned-ipa
+          path: MixFlow-unsigned.ipa
+          if-no-files-found: error
