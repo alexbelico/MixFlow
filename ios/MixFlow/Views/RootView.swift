@@ -56,25 +56,34 @@ struct RootView: View {
     }
 
     private func header(width: CGFloat) -> some View {
-        let emblem = width >= 1000 ? 92.0 : (width >= 700 ? 80.0 : (width >= 430 ? 60.0 : 52.0))
-        let wordH = emblem * 0.64
-        let wordW = wordH * 3.0
+        // Emblem matches the old AM logo. The wordmark replaces only the white MIXFLOW line.
+        let emblem: CGFloat = width >= 700 ? 78 : 52
+        let wordH: CGFloat = width >= 700 ? 36 : 24
+        let wordW = wordH * 3
         let pad: CGFloat = width >= 700 ? 24 : 14
         let showWave = width >= 700
         return VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: width >= 700 ? 12 : 8) {
+            HStack(alignment: .center, spacing: width >= 700 ? 14 : 10) {
                 Image("MFWEmblem")
                     .resizable()
                     .interpolation(.high)
                     .scaledToFit()
                     .frame(width: emblem, height: emblem)
                     .accessibilityLabel("MFW")
-                Image("MixFlowWordmark")
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-                    .frame(width: wordW, height: wordH)
-                    .accessibilityLabel("MixFlow")
+                VStack(alignment: .leading, spacing: width >= 700 ? 4 : 2) {
+                    Image("MixFlowWordmark")
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: wordW, height: wordH)
+                        .accessibilityLabel("MixFlow")
+                    Text("CREATED BY ALEXMOET")
+                        .font(.system(size: width >= 700 ? 12 : 9, weight: .semibold))
+                        .tracking(width >= 700 ? 1.6 : 0.8)
+                        .foregroundColor(Theme.red)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
                 Spacer(minLength: 8)
                 if showWave {
                     HStack(alignment: .center, spacing: 10) {
