@@ -29,7 +29,6 @@ read -r -d '' CONFIGURE_FLAGS <<'EOF' || true
 --disable-network
 --disable-avdevice
 --disable-swscale
---disable-postproc
 --disable-audiotoolbox
 --disable-videotoolbox
 --disable-avfoundation
@@ -46,7 +45,6 @@ read -r -d '' CONFIGURE_FLAGS <<'EOF' || true
 --enable-avcodec
 --enable-avformat
 --enable-avfilter
---enable-avutil
 --enable-swresample
 --enable-protocol=file
 --enable-demuxer=aac,aiff,flac,mov,mp3,ogg,wav
@@ -54,7 +52,7 @@ read -r -d '' CONFIGURE_FLAGS <<'EOF' || true
 --enable-decoder=aac,alac,flac,mp3float,opus,vorbis,pcm_f32be,pcm_f32le,pcm_f64le,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s24le,pcm_s32be,pcm_s32le,pcm_s8,pcm_u8
 --enable-encoder=pcm_s24le
 --enable-parser=aac,flac,mpegaudio,opus,vorbis
---enable-filter=abuffer,abuffersink,acompressor,afade,aformat,alimiter,anull,aresample,dcshift,equalizer,highpass,loudnorm,volume
+--enable-filter=acompressor,afade,aformat,alimiter,anull,aresample,dcshift,equalizer,highpass,loudnorm,volume
 EOF
 
 HASH="$(printf '%s\n%s\n' "$FFMPEG_VERSION" "$CONFIGURE_FLAGS" | shasum -a 256 | awk '{print $1}')"
@@ -94,7 +92,9 @@ cd "$WORKDIR/ffmpeg-${FFMPEG_VERSION}"
 
 python3 - <<'PY'
 from pathlib import Path
-text = Path("config.h").read_text(errors="replace")
+# FFmpeg 8 puts component switches in config_components.h, not config.h.
+# abuffer/abuffersink are compiled unconditionally (buffersrc.o / buffersink.o).
+text = "\n".join(Path(name).read_text(errors="replace") for name in ("config.h", "config_components.h"))
 need = [
     "CONFIG_GPL 0",
     "CONFIG_NONFREE 0",
@@ -108,13 +108,14 @@ need = [
     "CONFIG_AFADE_FILTER 1",
     "CONFIG_DCSHIFT_FILTER 1",
     "CONFIG_ANULL_FILTER 1",
-    "CONFIG_ABUFFER_FILTER 1",
-    "CONFIG_ABUFFERSINK_FILTER 1",
+    "CONFIG_AFORMAT_FILTER 1",
     "CONFIG_PCM_S24LE_ENCODER 1",
     "CONFIG_PCM_S24LE_DECODER 1",
     "CONFIG_MP3FLOAT_DECODER 1",
     "CONFIG_AAC_DECODER 1",
+    "CONFIG_ALAC_DECODER 1",
     "CONFIG_FLAC_DECODER 1",
+    "CONFIG_OPUS_DECODER 1",
     "CONFIG_VORBIS_DECODER 1",
     "CONFIG_WAV_DEMUXER 1",
     "CONFIG_WAV_MUXER 1",
@@ -123,6 +124,13 @@ need = [
     "CONFIG_MP3_DEMUXER 1",
     "CONFIG_OGG_DEMUXER 1",
     "CONFIG_AIFF_DEMUXER 1",
+    "CONFIG_AAC_DEMUXER 1",
+    "CONFIG_AAC_PARSER 1",
+    "CONFIG_FLAC_PARSER 1",
+    "CONFIG_MPEGAUDIO_PARSER 1",
+    "CONFIG_OPUS_PARSER 1",
+    "CONFIG_VORBIS_PARSER 1",
+    "CONFIG_FILE_PROTOCOL 1",
     "CONFIG_SWRESAMPLE 1",
 ]
 missing = [n for n in need if f"#define {n}" not in text]
