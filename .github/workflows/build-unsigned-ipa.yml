@@ -1,9 +1,12 @@
 name: Build Unsigned IPA
 
-# Manual only. Do not run until the compile is approved.
+# Manual, or once per mixflow-ios-v* tag. Branch pushes do not start this job.
 # One job: parity tests, then a cached FFmpeg 8.1.1 iOS build, then an unsigned IPA.
 on:
   workflow_dispatch:
+  push:
+    tags:
+      - 'mixflow-ios-v*'
 
 jobs:
   ipa:
