@@ -56,41 +56,43 @@ struct RootView: View {
     }
 
     private func header(width: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 14) {
-                LogoMark(side: width >= 700 ? 78 : 52)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("MIXFLOW")
-                        .font(.system(size: width >= 700 ? 40 : 28, weight: .black))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                    Text("CREATED BY ALEXMOET")
-                        .font(.system(size: width >= 700 ? 13 : 10, weight: .semibold))
-                        .tracking(width >= 700 ? 2.2 : 1.1)
-                        .foregroundColor(Theme.red)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)
-                }
+        let emblem = width >= 1000 ? 92.0 : (width >= 700 ? 80.0 : (width >= 430 ? 60.0 : 52.0))
+        let wordH = emblem * 0.64
+        let wordW = wordH * 3.0
+        let pad: CGFloat = width >= 700 ? 24 : 14
+        let showWave = width >= 700
+        return VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: width >= 700 ? 12 : 8) {
+                Image("MFWEmblem")
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: emblem, height: emblem)
+                    .accessibilityLabel("MFW")
+                Image("MixFlowWordmark")
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: wordW, height: wordH)
+                    .accessibilityLabel("MixFlow")
                 Spacer(minLength: 8)
-                if width >= 520 {
-                    HStack(spacing: 10) {
+                if showWave {
+                    HStack(alignment: .center, spacing: 10) {
                         if session.headerMode == "mezcla" {
                             Text("MEZCLA")
-                                .font(.system(size: width >= 700 ? 18 : 14, weight: .black))
+                                .font(.system(size: width >= 1000 ? 18 : 15, weight: .black))
                                 .foregroundColor(Theme.red)
                         }
-                        DecorativeWave(bars: width >= 700 ? 28 : 16)
-                            .frame(width: width >= 700 ? 150 : 84, height: 44)
+                        DecorativeWave(bars: width >= 1000 ? 26 : 18)
+                            .frame(width: width >= 1000 ? 140 : 96, height: 40)
                     }
                 }
             }
-            .padding(.horizontal, width >= 700 ? 28 : 16)
-            .padding(.top, 8)
-            .padding(.bottom, 10)
+            .padding(.horizontal, pad)
+            .padding(.vertical, width >= 700 ? 10 : 8)
             Rectangle().fill(Theme.red).frame(height: 2)
         }
-        .background(Theme.titlebar)
+        .background(Color.black)
     }
 
     private var status: some View {
@@ -103,7 +105,11 @@ struct RootView: View {
                         .frame(minHeight: 36)
                 }
                 .buttonStyle(.plain)
-                Spacer()
+                Spacer(minLength: 8)
+                Text(AppVersion.label)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Theme.muted2)
+                    .accessibilityLabel("Versión \(AppVersion.label)")
             }
             Text(title)
                 .font(.system(size: 17, weight: .semibold))

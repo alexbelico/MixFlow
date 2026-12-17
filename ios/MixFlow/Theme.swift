@@ -1,5 +1,13 @@
 import SwiftUI
 
+enum AppVersion {
+    static var label: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+        return "v\(short) (\(build))"
+    }
+}
+
 enum Theme {
     static let bg = Color.black
     static let card = Color(red: 0.071, green: 0.071, blue: 0.071)
@@ -103,32 +111,6 @@ struct LUFSGauge: View {
     private var span: Double {
         let value = lufs ?? -14
         return max(0.08, min(1, (-6 - value) / 14))
-    }
-}
-
-struct LogoMark: View {
-    var side: CGFloat = 72
-    var body: some View {
-        Canvas { ctx, size in
-            let s = min(size.width, size.height)
-            var path = Path()
-            path.move(to: CGPoint(x: s * 0.08, y: s * 0.88))
-            path.addLine(to: CGPoint(x: s * 0.28, y: s * 0.12))
-            path.addLine(to: CGPoint(x: s * 0.48, y: s * 0.55))
-            path.addLine(to: CGPoint(x: s * 0.62, y: s * 0.18))
-            path.addLine(to: CGPoint(x: s * 0.92, y: s * 0.88))
-            path.addLine(to: CGPoint(x: s * 0.72, y: s * 0.88))
-            path.addLine(to: CGPoint(x: s * 0.60, y: s * 0.48))
-            path.addLine(to: CGPoint(x: s * 0.50, y: s * 0.72))
-            path.addLine(to: CGPoint(x: s * 0.36, y: s * 0.40))
-            path.addLine(to: CGPoint(x: s * 0.26, y: s * 0.88))
-            path.closeSubpath()
-            ctx.fill(path, with: .linearGradient(
-                Gradient(colors: [Color(white: 0.85), Theme.red, Color(white: 0.55)]),
-                startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: s, y: s)))
-        }
-        .frame(width: side, height: side)
-        .accessibilityLabel("AM")
     }
 }
 
