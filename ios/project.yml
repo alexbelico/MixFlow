@@ -1,7 +1,4 @@
 name: MixFlow
-packages:
-  MixFlowCore:
-    path: .
 options:
   bundleIdPrefix: com.alexbelico
   deploymentTarget:
@@ -31,11 +28,9 @@ targets:
   MixFlow:
     type: application
     platform: iOS
-    dependencies:
-      - package: MixFlowCore
-        product: MixFlowCore
     sources:
       - path: MixFlow
+      - path: Sources/MixFlowCore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.alexbelico.mixflow

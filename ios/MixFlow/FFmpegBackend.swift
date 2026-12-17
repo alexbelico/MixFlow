@@ -1,5 +1,4 @@
 import Foundation
-import MixFlowCore
 
 /// libavfilter backend. Calls are synchronous and must run on `queue` (the pipeline does).
 final class FFmpegBackend: MixLogic.AudioBackend {

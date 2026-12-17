@@ -1,5 +1,4 @@
 import Foundation
-import MixFlowCore
 
 enum RateChoice: Equatable {
     case source, khz441, khz48
