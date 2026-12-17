@@ -37,4 +37,12 @@ int mf_rms_db(const char *path, double max_seconds, double *rms_db, char *err, i
 /* Peak envelope, `bins` floats written to peaks[0..bins). */
 int mf_waveform(const char *path, int bins, float *peaks, char *err, int err_len);
 
+/* Mono float samples at `sr`, capped at max_seconds. Caller frees with mf_free. */
+int mf_read_mono(const char *path, int sr, double max_seconds, float **samples, int *count,
+                 char *err, int err_len);
+
+/* Sum files with amix=normalize=0, duration=longest. sample_rate 0 keeps the first file rate. */
+int mf_amix(const char **inputs, int count, const char *out_path, int sample_rate,
+            char *err, int err_len);
+
 #endif

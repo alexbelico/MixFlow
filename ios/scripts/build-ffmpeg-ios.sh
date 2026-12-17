@@ -52,7 +52,7 @@ read -r -d '' CONFIGURE_FLAGS <<'EOF' || true
 --enable-decoder=aac,alac,flac,mp3float,opus,vorbis,pcm_f32be,pcm_f32le,pcm_f64le,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s24le,pcm_s32be,pcm_s32le,pcm_s8,pcm_u8
 --enable-encoder=pcm_s24le
 --enable-parser=aac,flac,mpegaudio,opus,vorbis
---enable-filter=acompressor,afade,aformat,alimiter,anull,aresample,dcshift,equalizer,highpass,loudnorm,volume
+--enable-filter=acompressor,adelay,afade,aformat,alimiter,amix,anull,aresample,asetpts,atrim,dcshift,deesser,equalizer,highpass,loudnorm,volume
 EOF
 
 HASH="$(printf '%s\n%s\n' "$FFMPEG_VERSION" "$CONFIGURE_FLAGS" | shasum -a 256 | awk '{print $1}')"
@@ -109,6 +109,11 @@ need = [
     "CONFIG_DCSHIFT_FILTER 1",
     "CONFIG_ANULL_FILTER 1",
     "CONFIG_AFORMAT_FILTER 1",
+    "CONFIG_AMIX_FILTER 1",
+    "CONFIG_ADELAY_FILTER 1",
+    "CONFIG_ATRIM_FILTER 1",
+    "CONFIG_ASETPTS_FILTER 1",
+    "CONFIG_DEESSER_FILTER 1",
     "CONFIG_PCM_S24LE_ENCODER 1",
     "CONFIG_PCM_S24LE_DECODER 1",
     "CONFIG_MP3FLOAT_DECODER 1",

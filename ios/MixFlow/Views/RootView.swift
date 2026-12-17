@@ -21,6 +21,11 @@ struct RootView: View {
                         case .processing: ProcessingView()
                         case .preview: PreviewView()
                         case .done: DoneView()
+                        case .stemsReview: StemsReviewView()
+                        case .stemsReference: StemsReferenceView()
+                        case .stemsOffset: StemsOffsetView()
+                        case .stemsLoudness: StemsLoudnessView()
+                        case .stemsDesk: StemsDeskView()
                         }
                     }
                     .frame(maxWidth: min(1040, geo.size.width))
@@ -49,6 +54,9 @@ struct RootView: View {
             case .interpret:
                 Button("Aplicar") { session.confirmFeedback() }
                 Button("Cancelar", role: .cancel) {}
+            case .exportStems:
+                Button("Exportar stems") { session.exportProcessedStems() }
+                Button("Solo el master", role: .cancel) {}
             default:
                 Button("OK", role: .cancel) {}
             }
@@ -65,6 +73,7 @@ struct RootView: View {
         switch session.notice {
         case .warning: return "Loudness"
         case .interpret: return session.interpretAmbiguous ? "Interpretación (ambigua)" : "Interpretación"
+        case .exportStems: return "Stems procesados"
         default: return "MixFlow"
         }
     }
@@ -74,6 +83,7 @@ struct RootView: View {
         case .error(let text): return text
         case .warning(let text): return text
         case .interpret: return session.interpretSummary
+        case .exportStems: return "El master WAV ya está guardado. ¿También exportas los stems procesados?"
         case nil: return ""
         }
     }
@@ -145,8 +155,8 @@ struct RootView: View {
                 Spacer(minLength: 8)
                 if showWave {
                     HStack(alignment: .center, spacing: 10) {
-                        if session.headerMode == "mezcla" {
-                            Text("MEZCLA")
+                        if session.headerMode == "mezcla" || session.headerMode == "stems" {
+                            Text(session.headerMode == "stems" ? "STEMS" : "MEZCLA")
                                 .font(.system(size: width >= 1000 ? 18 : 15, weight: .black))
                                 .foregroundColor(Theme.red)
                         }
@@ -274,8 +284,8 @@ struct HomeView: View {
 
     private var stemsColumn: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TouchButton(title: "STEMS  ·  Próximamente", disabled: true) {}
-            Text("Para stems separados (voces, beat…).\nMute/Solo/Gain, afinar, alinear y exportar master + voces procesadas.")
+            TouchButton(title: "▶   STEMS", filled: true) { session.beginStemsImport() }
+            Text("Varios stems. Se corrige solo lo que el análisis mide, se mezclan y pasan por el master.")
                 .font(.system(size: 15))
                 .foregroundColor(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -284,10 +294,12 @@ struct HomeView: View {
     }
 
     private func loadDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard providers.count <= 1, let provider = providers.first else {
-            session.notice = .error("STEMS estará en una próxima versión. Suelta un solo archivo para MEZCLA.")
+        guard !providers.isEmpty else { return false }
+        if providers.count > 1 {
+            collectDrop(providers, stems: true)
             return true
         }
+        guard let provider = providers.first else { return false }
         let type = UTType.fileURL.identifier
         if provider.hasItemConformingToTypeIdentifier(type) {
             provider.loadItem(forTypeIdentifier: type, options: nil) { item, _ in
@@ -304,6 +316,34 @@ struct HomeView: View {
         }
         return false
     }
+
+    private func collectDrop(_ providers: [NSItemProvider], stems: Bool) {
+        let bag = DropBag()
+        let group = DispatchGroup()
+        let type = UTType.fileURL.identifier
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(type) {
+            group.enter()
+            provider.loadItem(forTypeIdentifier: type, options: nil) { item, _ in
+                let url: URL?
+                if let u = item as? URL { url = u }
+                else if let ns = item as? NSURL { url = ns as URL }
+                else if let data = item as? Data { url = URL(dataRepresentation: data, relativeTo: nil) }
+                else { url = nil }
+                DispatchQueue.main.async {
+                    if let url { bag.urls.append(url) }
+                    group.leave()
+                }
+            }
+        }
+        group.notify(queue: .main) {
+            if stems || bag.urls.count > 1 { session.importStemURLs(bag.urls) }
+            else if let url = bag.urls.first { session.importURL(url) }
+        }
+    }
+}
+
+private final class DropBag {
+    var urls: [URL] = []
 }
 
 struct LoudnessView: View {

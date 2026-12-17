@@ -114,6 +114,38 @@ final class FFmpegBackend: MixLogic.AudioBackend {
         return rc == MF_OK ? value : nil
     }
 
+    func readMono(_ url: URL, sampleRate: Int, maxSeconds: Double) throws -> [Float] {
+        var samples: UnsafeMutablePointer<Float>?
+        var count: Int32 = 0
+        var err = [CChar](repeating: 0, count: 1024)
+        let rc = url.path.withCString { path in
+            err.withUnsafeMutableBufferPointer { buf in
+                mf_read_mono(path, Int32(sampleRate), maxSeconds, &samples, &count, buf.baseAddress, Int32(buf.count))
+            }
+        }
+        defer { if let samples { mf_free(samples) } }
+        if rc != MF_OK { throw MixError(String(cString: err)) }
+        guard let samples, count > 0 else { return [] }
+        return Array(UnsafeBufferPointer(start: samples, count: Int(count)))
+    }
+
+    func amix(inputs: [URL], output: URL, sampleRate: Int) throws {
+        let owned: [UnsafeMutablePointer<CChar>] = inputs.compactMap { strdup($0.path) }
+        defer { owned.forEach { free($0) } }
+        guard owned.count == inputs.count else { throw MixError("Sin memoria.") }
+        var pointers: [UnsafePointer<CChar>?] = owned.map { UnsafePointer($0) }
+        var err = [CChar](repeating: 0, count: 2048)
+        let rc: Int32 = output.path.withCString { out in
+            pointers.withUnsafeBufferPointer { buf in
+                err.withUnsafeMutableBufferPointer { ebuf in
+                    mf_amix(buf.baseAddress, Int32(inputs.count), out, Int32(sampleRate), ebuf.baseAddress, Int32(ebuf.count))
+                }
+            }
+        }
+        if rc == MF_CANCELLED { throw MixError("Cancelado") }
+        if rc != MF_OK { throw MixError(String(cString: err)) }
+    }
+
     func waveform(_ url: URL, bins: Int) -> [Float] {
         var peaks = [Float](repeating: 0, count: bins)
         var err = [CChar](repeating: 0, count: 256)

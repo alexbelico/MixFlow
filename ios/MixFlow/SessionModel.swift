@@ -6,6 +6,7 @@ enum RateChoice: Equatable {
 
 enum AppScreen {
     case home, loudness, processing, preview, done
+    case stemsReview, stemsReference, stemsOffset, stemsLoudness, stemsDesk
 }
 
 enum AppSheet: String, Identifiable {
@@ -17,11 +18,13 @@ enum AppNotice: Identifiable {
     case error(String)
     case warning(String)
     case interpret
+    case exportStems
     var id: String {
         switch self {
         case .error: return "error"
         case .warning: return "warning"
         case .interpret: return "interpret"
+        case .exportStems: return "exportStems"
         }
     }
 }
@@ -59,18 +62,30 @@ final class SessionModel: ObservableObject {
     @Published var interpretSummary = ""
     @Published var interpretAmbiguous = false
     @Published var feedback = ""
+    @Published var stemTracks: [StemTrack] = []
+    @Published var stemTab = 0
+    @Published var stemFocus: UUID?
+    @Published var stemOffsetText = "0"
+    @Published var stemHearingA = false
+    var masteringStems = false
+    var stemRefID: UUID?
+    var stemBaseURL: URL?
+    var stemProcessed: [URL] = []
+    var stemHistory: [StemDeskSnapshot] = []
+    var stemWork: URL?
+    var stemManual: [UUID] = []
 
     let playback = AudioPlayback()
     let backend = FFmpegBackend()
     private var sourceURL: URL?
     private var sourceName = ""
-    private var sourceSR = 44100
-    private var target: Double? = -10
+    var sourceSR = 44100
+    var target: Double? = -10
     private var baseFilters: [String] = []
     private var history: [[String]] = [[]]
     private var pendingFilters: [String] = []
     private var workDir: URL?
-    private var job = 0
+    var job = 0
 
     var suggested: MixLogic.Recommendation { MixLogic.recommend(analysis?.snapshot) }
     var selectedRate: Int {
@@ -103,6 +118,17 @@ final class SessionModel: ObservableObject {
         analysis = nil
         previewAnalysis = nil
         currentURL = nil
+        masteringStems = false
+        stemTracks = []
+        stemProcessed = []
+        stemHistory = []
+        stemWork = nil
+        stemBaseURL = nil
+        stemRefID = nil
+        stemManual = []
+        stemTab = 0
+        stemHearingA = false
+        stemFocus = nil
     }
 
     func beginImport() {
@@ -115,7 +141,7 @@ final class SessionModel: ObservableObject {
         let ext = url.pathExtension.lowercased()
         let allowed: Set<String> = ["wav", "flac", "mp3", "m4a", "aac", "ogg", "aiff", "aif"]
         guard allowed.contains(ext) else {
-            fail("Usa WAV, FLAC, MP3, M4A, AAC, OGG o AIFF. STEMS llega después.")
+            fail("Usa WAV, FLAC, MP3, M4A, AAC, OGG o AIFF.")
             return
         }
         let accessing = url.startAccessingSecurityScopedResource()
@@ -171,6 +197,10 @@ final class SessionModel: ObservableObject {
     }
 
     func chooseLoudness(_ value: Double?) {
+        if masteringStems {
+            chooseStemLoudness(value)
+            return
+        }
         guard let analysis, let sourceURL else { return }
         target = value
         baseFilters = MixLogic.adaptiveMixFilters(analysis.snapshot)
@@ -381,15 +411,15 @@ final class SessionModel: ObservableObject {
         }
     }
 
-    private func fail(_ text: String) {
+    func fail(_ text: String) {
         notice = .error(text)
     }
 
-    private func caches() -> URL {
+    func caches() -> URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("MixFlow", isDirectory: true)
     }
 
-    private func documents() -> URL {
+    func documents() -> URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
 
@@ -407,7 +437,7 @@ final class SessionModel: ObservableObject {
         }
     }
 
-    private func versioned(folder: URL, stem: String) -> URL {
+    func versioned(folder: URL, stem: String) -> URL {
         let suffix = "_MASTER_FINAL.wav"
         var url = folder.appendingPathComponent(stem + suffix)
         var n = 2
@@ -418,7 +448,7 @@ final class SessionModel: ObservableObject {
         return url
     }
 
-    private func safeFile(_ name: String) -> String {
+    func safeFile(_ name: String) -> String {
         let bad = CharacterSet(charactersIn: "/:\\?%*|\"<>")
         return name.components(separatedBy: bad).joined(separator: "_")
     }

@@ -18,8 +18,19 @@ enum MixDocuments {
         present(picker, role: .open(onPick))
     }
 
+    static func pickMany(onPick: @escaping ([URL]) -> Void) {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: audioTypes, asCopy: true)
+        picker.allowsMultipleSelection = true
+        present(picker, role: .openMany(onPick))
+    }
+
     static func export(url: URL) {
-        let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+        export(urls: [url])
+    }
+
+    static func export(urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let picker = UIDocumentPickerViewController(forExporting: urls, asCopy: true)
         present(picker, role: .export)
     }
 
@@ -54,6 +65,7 @@ private var retainKey: UInt8 = 0
 
 private enum PickerRole {
     case open((URL) -> Void)
+    case openMany(([URL]) -> Void)
     case export
 }
 
@@ -62,7 +74,14 @@ private final class PickerDelegate: NSObject, UIDocumentPickerDelegate {
     init(role: PickerRole) { self.role = role }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        guard case .open(let onPick) = role, let url = urls.first else { return }
-        DispatchQueue.main.async { onPick(url) }
+        switch role {
+        case .open(let onPick):
+            guard let url = urls.first else { return }
+            DispatchQueue.main.async { onPick(url) }
+        case .openMany(let onPick):
+            DispatchQueue.main.async { onPick(urls) }
+        case .export:
+            break
+        }
     }
 }

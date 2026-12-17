@@ -337,7 +337,8 @@ static int mf_in_open(MFIn *in, const char *path, int out_sr, int force_mono, ch
     if (in->sr <= 0) { mf_set_err(err, err_len, "Sample rate inválido."); return AVERROR_INVALIDDATA; }
     AVChannelLayout dst;
     memset(&dst, 0, sizeof(dst));
-    if (force_mono) av_channel_layout_default(&dst, 1);
+    if (force_mono == 1) av_channel_layout_default(&dst, 1);
+    else if (force_mono == 2) av_channel_layout_default(&dst, 2);
     else av_channel_layout_copy(&dst, &in->dec->ch_layout);
     in->channels = dst.nb_channels;
     ret = swr_alloc_set_opts2(&in->swr, &dst, AV_SAMPLE_FMT_FLT, in->sr,
@@ -1105,5 +1106,258 @@ int mf_verify_tail(const char *path, char **json_out, char *err, int err_len) {
            ok ? "true" : "false", peak_db, rms_t, rms_b,
            burst ? "true" : "false", hard ? "true" : "false", spike ? "true" : "false", take);
     if (json_out) *json_out = sb.data; else free(sb.data);
+    return MF_OK;
+}
+
+int mf_read_mono(const char *path, int sr, double max_seconds, float **samples, int *count,
+                 char *err, int err_len) {
+    if (samples) *samples = NULL;
+    if (count) *count = 0;
+    if (sr <= 0) sr = 2000;
+    if (max_seconds <= 0) max_seconds = 30;
+    MFIn in;
+    int ret = mf_in_open(&in, path, sr, 1, err, err_len);
+    if (ret < 0) { mf_in_close(&in); return ret; }
+    int64_t limit = (int64_t)(max_seconds * (double)sr);
+    if (limit < 1) limit = 1;
+    if (limit > 2000000) limit = 2000000;
+    float *buf = (float *)malloc((size_t)limit * sizeof(float));
+    if (!buf) { mf_in_close(&in); mf_set_err(err, err_len, "Sin memoria."); return AVERROR(ENOMEM); }
+    int n = 0;
+    const float *data = NULL;
+    while (n < limit && (ret = mf_in_read(&in, &data)) > 0) {
+        int take = ret;
+        if (n + take > limit) take = (int)(limit - n);
+        memcpy(buf + n, data, (size_t)take * sizeof(float));
+        n += take;
+    }
+    mf_in_close(&in);
+    if (ret < 0 && ret != MF_CANCELLED) { free(buf); return ret; }
+    if (samples) *samples = buf; else free(buf);
+    if (count) *count = n;
+    return MF_OK;
+}
+
+static int mf_add_abuffer(AVFilterGraph *graph, AVFilterContext **ctx, const char *name, int sr, char *err, int err_len) {
+    const AVFilter *abuf = avfilter_get_by_name("abuffer");
+    if (!abuf) { mf_set_err(err, err_len, "FFmpeg sin abuffer."); return AVERROR_FILTER_NOT_FOUND; }
+    *ctx = avfilter_graph_alloc_filter(graph, abuf, name);
+    if (!*ctx) return AVERROR(ENOMEM);
+    av_opt_set_int(*ctx, "sample_rate", sr, AV_OPT_SEARCH_CHILDREN);
+    av_opt_set(*ctx, "sample_fmt", "flt", AV_OPT_SEARCH_CHILDREN);
+    av_opt_set_q(*ctx, "time_base", (AVRational){1, sr}, AV_OPT_SEARCH_CHILDREN);
+    if (av_opt_set(*ctx, "channel_layout", "stereo", AV_OPT_SEARCH_CHILDREN) < 0)
+        av_opt_set_int(*ctx, "channels", 2, AV_OPT_SEARCH_CHILDREN);
+    int ret = avfilter_init_str(*ctx, NULL);
+    if (ret < 0) mf_err_code(err, err_len, "abuffer", ret);
+    return ret;
+}
+
+static int mf_amix_pair(const char *path_a, const char *path_b, const char *out_path, int sample_rate,
+                        char *err, int err_len) {
+    mf_log_reset(AV_LOG_ERROR);
+    int sr = sample_rate > 0 ? sample_rate : 44100;
+    MFIn a, b;
+    memset(&a, 0, sizeof(a));
+    memset(&b, 0, sizeof(b));
+    int ret = mf_in_open(&a, path_a, sr, 2, err, err_len);
+    if (ret < 0) return ret;
+    ret = mf_in_open(&b, path_b, sr, 2, err, err_len);
+    if (ret < 0) { mf_in_close(&a); return ret; }
+    AVFilterGraph *graph = avfilter_graph_alloc();
+    AVFilterContext *in0 = NULL, *in1 = NULL, *sink = NULL;
+    if (!graph) { mf_in_close(&a); mf_in_close(&b); mf_set_err(err, err_len, "Sin memoria."); return AVERROR(ENOMEM); }
+    ret = mf_add_abuffer(graph, &in0, "in0", sr, err, err_len);
+    if (ret >= 0) ret = mf_add_abuffer(graph, &in1, "in1", sr, err, err_len);
+    const AVFilter *asink = avfilter_get_by_name("abuffersink");
+    if (ret >= 0 && asink) {
+        sink = avfilter_graph_alloc_filter(graph, asink, "out");
+        if (!sink) ret = AVERROR(ENOMEM);
+        else ret = avfilter_init_str(sink, NULL);
+    }
+    if (ret >= 0 && !asink) { mf_set_err(err, err_len, "FFmpeg sin abuffersink."); ret = AVERROR_FILTER_NOT_FOUND; }
+    if (ret >= 0) {
+        AVFilterInOut *inputs = avfilter_inout_alloc();
+        AVFilterInOut *outputs = avfilter_inout_alloc();
+        AVFilterInOut *outputs2 = avfilter_inout_alloc();
+        if (!inputs || !outputs || !outputs2) {
+            avfilter_inout_free(&inputs);
+            avfilter_inout_free(&outputs);
+            avfilter_inout_free(&outputs2);
+            mf_set_err(err, err_len, "Sin memoria.");
+            ret = AVERROR(ENOMEM);
+        } else {
+        outputs->name = av_strdup("in0");
+        outputs->filter_ctx = in0;
+        outputs->pad_idx = 0;
+        outputs->next = outputs2;
+        outputs2->name = av_strdup("in1");
+        outputs2->filter_ctx = in1;
+        outputs2->pad_idx = 0;
+        outputs2->next = NULL;
+        inputs->name = av_strdup("out");
+        inputs->filter_ctx = sink;
+        inputs->pad_idx = 0;
+        inputs->next = NULL;
+        ret = avfilter_graph_parse_ptr(graph,
+            "[in0][in1]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[out]",
+            &inputs, &outputs, NULL);
+        avfilter_inout_free(&inputs);
+        avfilter_inout_free(&outputs);
+        if (ret < 0) mf_err_code(err, err_len, "amix", ret);
+        }
+    }
+    if (ret >= 0) {
+        ret = avfilter_graph_config(graph, NULL);
+        if (ret < 0) mf_err_code(err, err_len, "amix config", ret);
+    }
+    GraphOut g;
+    memset(&g, 0, sizeof(g));
+    if (ret >= 0) {
+        const AVCodec *enc = avcodec_find_encoder(AV_CODEC_ID_PCM_S24LE);
+        g.enc = enc ? avcodec_alloc_context3(enc) : NULL;
+        g.filt = av_frame_alloc();
+        g.pkt = av_packet_alloc();
+        g.encfr = av_frame_alloc();
+        g.dst_rate = sr;
+        av_channel_layout_default(&g.dst_layout, 2);
+        if (!g.enc || !enc) { mf_set_err(err, err_len, "FFmpeg sin pcm_s24le."); ret = AVERROR_ENCODER_NOT_FOUND; }
+        else {
+            g.enc->sample_fmt = AV_SAMPLE_FMT_S32;
+            g.enc->sample_rate = sr;
+            av_channel_layout_copy(&g.enc->ch_layout, &g.dst_layout);
+            g.enc->time_base = (AVRational){1, sr};
+            AVChannelLayout sink_layout;
+            memset(&sink_layout, 0, sizeof(sink_layout));
+            int sink_rate = sr;
+            int sink_fmt = AV_SAMPLE_FMT_FLT;
+            ret = avcodec_open2(g.enc, enc, NULL);
+            if (ret >= 0) ret = avformat_alloc_output_context2(&g.oc, NULL, "wav", out_path);
+            if (ret >= 0 && g.oc) {
+                AVStream *st = avformat_new_stream(g.oc, NULL);
+                avcodec_parameters_from_context(st->codecpar, g.enc);
+                st->time_base = g.enc->time_base;
+                ret = avio_open(&g.oc->pb, out_path, AVIO_FLAG_WRITE);
+                if (ret >= 0) ret = avformat_write_header(g.oc, NULL);
+                if (ret >= 0) g.opened = 1;
+            }
+            if (ret >= 0) {
+                sink_rate = av_buffersink_get_sample_rate(sink);
+                sink_fmt = av_buffersink_get_format(sink);
+                av_buffersink_get_ch_layout(sink, &sink_layout);
+                if (sink_rate <= 0) sink_rate = sr;
+                ret = swr_alloc_set_opts2(&g.swr, &g.dst_layout, AV_SAMPLE_FMT_S32, sr,
+                                          &sink_layout, (enum AVSampleFormat)sink_fmt, sink_rate, 0, NULL);
+                av_channel_layout_uninit(&sink_layout);
+                if (ret < 0 || !g.swr || swr_init(g.swr) < 0) {
+                    mf_set_err(err, err_len, "No se pudo preparar la mezcla.");
+                    ret = AVERROR_UNKNOWN;
+                }
+            }
+        }
+    }
+    g.sink = sink;
+    if (ret >= 0 && (!g.filt || !g.encfr || !g.swr)) {
+        mf_set_err(err, err_len, "Sin memoria.");
+        ret = AVERROR(ENOMEM);
+    }
+    int64_t pts0 = 0, pts1 = 0;
+    int eof0 = 0, eof1 = 0;
+    const float *data = NULL;
+    while (ret >= 0 && (!eof0 || !eof1)) {
+        if (!eof0) {
+            int got = mf_in_read(&a, &data);
+            if (got == MF_CANCELLED) { ret = MF_CANCELLED; break; }
+            if (got < 0) { ret = got; break; }
+            if (got == 0) { eof0 = 1; av_buffersrc_add_frame(in0, NULL); }
+            else {
+                AVFrame *f = av_frame_alloc();
+                if (!f) { ret = AVERROR(ENOMEM); break; }
+                f->format = AV_SAMPLE_FMT_FLT;
+                f->sample_rate = sr;
+                f->nb_samples = got;
+                av_channel_layout_default(&f->ch_layout, 2);
+                if (av_frame_get_buffer(f, 0) < 0) { av_frame_free(&f); ret = AVERROR(ENOMEM); break; }
+                memcpy(f->data[0], data, (size_t)got * 2 * sizeof(float));
+                f->pts = pts0; pts0 += got;
+                ret = av_buffersrc_write_frame(in0, f);
+                av_frame_free(&f);
+                if (ret < 0) break;
+            }
+        }
+        if (!eof1 && ret >= 0) {
+            int got = mf_in_read(&b, &data);
+            if (got == MF_CANCELLED) { ret = MF_CANCELLED; break; }
+            if (got < 0) { ret = got; break; }
+            if (got == 0) { eof1 = 1; av_buffersrc_add_frame(in1, NULL); }
+            else {
+                AVFrame *f = av_frame_alloc();
+                if (!f) { ret = AVERROR(ENOMEM); break; }
+                f->format = AV_SAMPLE_FMT_FLT;
+                f->sample_rate = sr;
+                f->nb_samples = got;
+                av_channel_layout_default(&f->ch_layout, 2);
+                if (av_frame_get_buffer(f, 0) < 0) { av_frame_free(&f); ret = AVERROR(ENOMEM); break; }
+                memcpy(f->data[0], data, (size_t)got * 2 * sizeof(float));
+                f->pts = pts1; pts1 += got;
+                ret = av_buffersrc_write_frame(in1, f);
+                av_frame_free(&f);
+                if (ret < 0) break;
+            }
+        }
+        while (ret >= 0 && (ret = av_buffersink_get_frame(sink, g.filt)) >= 0) {
+            int er = graph_encode(&g, g.filt, err, err_len);
+            av_frame_unref(g.filt);
+            if (er < 0) { ret = er; break; }
+        }
+        if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) ret = 0;
+    }
+    if (ret >= 0 && sink) {
+        while ((ret = av_buffersink_get_frame(sink, g.filt)) >= 0) {
+            int er = graph_encode(&g, g.filt, err, err_len);
+            av_frame_unref(g.filt);
+            if (er < 0) { ret = er; break; }
+        }
+        if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) ret = 0;
+    }
+    int failed = ret < 0;
+    graph_out_close(&g, failed ? 0 : 1);
+    avfilter_graph_free(&graph);
+    mf_in_close(&a);
+    mf_in_close(&b);
+    if (ret == MF_CANCELLED) mf_set_err(err, err_len, "Cancelado");
+    return failed ? ret : MF_OK;
+}
+
+int mf_amix(const char **inputs, int count, const char *out_path, int sample_rate, char *err, int err_len) {
+    if (!inputs || count < 1 || !out_path) {
+        mf_set_err(err, err_len, "No hay stems para mezclar.");
+        return -1;
+    }
+    if (count == 1) return mf_render(inputs[0], out_path, "anull", sample_rate, NULL, NULL, err, err_len);
+    char ping[1024], pong[1024];
+    snprintf(ping, sizeof(ping), "%s.mix1.wav", out_path);
+    snprintf(pong, sizeof(pong), "%s.mix2.wav", out_path);
+    char hold[1024];
+    snprintf(hold, sizeof(hold), "%s", inputs[0]);
+    int owned = 0;
+    for (int i = 1; i < count; i++) {
+        int last = i == count - 1;
+        const char *dest = last ? out_path : (strcmp(hold, ping) == 0 ? pong : ping);
+        int ret = mf_amix_pair(hold, inputs[i], dest, sample_rate, err, err_len);
+        if (ret < 0) {
+            if (owned) remove(hold);
+            remove(ping);
+            remove(pong);
+            return ret;
+        }
+        if (owned) remove(hold);
+        if (!last) {
+            snprintf(hold, sizeof(hold), "%s", dest);
+            owned = 1;
+        }
+    }
+    remove(ping);
+    remove(pong);
     return MF_OK;
 }
