@@ -3,12 +3,15 @@ import UniformTypeIdentifiers
 
 struct RootView: View {
     @EnvironmentObject private var session: SessionModel
-    @State private var exporting = false
 
     var body: some View {
         GeometryReader { geo in
             VStack(spacing: 0) {
-                header(width: geo.size.width)
+                if session.screen == .home {
+                    homeBrand(width: geo.size.width)
+                } else {
+                    header(width: geo.size.width)
+                }
                 status
                 ScrollView {
                     Group {
@@ -17,7 +20,7 @@ struct RootView: View {
                         case .loudness: LoudnessView()
                         case .processing: ProcessingView()
                         case .preview: PreviewView()
-                        case .done: DoneView(exporting: $exporting)
+                        case .done: DoneView()
                         }
                     }
                     .frame(maxWidth: min(1040, geo.size.width))
@@ -25,33 +28,89 @@ struct RootView: View {
                     .padding(.horizontal, geo.size.width >= 700 ? 28 : 16)
                     .padding(.vertical, 12)
                 }
+                Text(AppVersion.label)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(Theme.muted2)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 8)
+                    .accessibilityLabel("Versión \(AppVersion.label)")
             }
             .environment(\.mixWidth, geo.size.width)
             .background(Theme.bg.ignoresSafeArea())
         }
-        .fileImporter(isPresented: $session.showImporter, allowedContentTypes: audioTypes, allowsMultipleSelection: false) { result in
-            if case .success(let urls) = result, let url = urls.first { session.importURL(url) }
+        .sheet(item: $session.sheet) { item in
+            switch item {
+            case .custom: CustomLoudnessSheet()
+            case .presets: PresetsSheet()
+            }
         }
-        .alert("MixFlow", isPresented: $session.showError) {
-            Button("OK", role: .cancel) {}
-        } message: { Text(session.errorText ?? "") }
-        .alert("Loudness", isPresented: $session.showWarning) {
-            Button("OK", role: .cancel) {}
-        } message: { Text(session.warningText ?? "") }
-        .alert(session.interpretAmbiguous ? "Interpretación (ambigua)" : "Interpretación", isPresented: $session.showInterpret) {
-            Button("Aplicar") { session.confirmFeedback() }
-            Button("Cancelar", role: .cancel) {}
-        } message: { Text(session.interpretSummary) }
-        .sheet(isPresented: $session.showCustom) { CustomLoudnessSheet() }
-        .sheet(isPresented: $session.showPresets) { PresetsSheet() }
+        .alert(alertTitle, isPresented: alertPresented) {
+            switch session.notice {
+            case .interpret:
+                Button("Aplicar") { session.confirmFeedback() }
+                Button("Cancelar", role: .cancel) {}
+            default:
+                Button("OK", role: .cancel) {}
+            }
+        } message: {
+            Text(alertMessage)
+        }
     }
 
-    private var audioTypes: [UTType] {
-        var types: [UTType] = [.audio, .wav, .mp3, .aiff]
-        for ext in ["flac", "m4a", "aac", "ogg", "aif"] {
-            if let t = UTType(filenameExtension: ext) { types.append(t) }
+    private var alertPresented: Binding<Bool> {
+        Binding(get: { session.notice != nil }, set: { if !$0 { session.notice = nil } })
+    }
+
+    private var alertTitle: String {
+        switch session.notice {
+        case .warning: return "Loudness"
+        case .interpret: return session.interpretAmbiguous ? "Interpretación (ambigua)" : "Interpretación"
+        default: return "MixFlow"
         }
-        return types
+    }
+
+    private var alertMessage: String {
+        switch session.notice {
+        case .error(let text): return text
+        case .warning(let text): return text
+        case .interpret: return session.interpretSummary
+        case nil: return ""
+        }
+    }
+
+    private func homeBrand(width: CGFloat) -> some View {
+        let emblem: CGFloat = width >= 1000 ? 168 : (width >= 700 ? 136 : 92)
+        let wordH: CGFloat = width >= 1000 ? 76 : (width >= 700 ? 62 : 40)
+        return VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: width >= 700 ? 18 : 12) {
+                Image("MFWEmblem")
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: emblem, height: emblem)
+                    .accessibilityLabel("MFW")
+                VStack(alignment: .leading, spacing: width >= 700 ? 6 : 3) {
+                    Image("MixFlowWordmark")
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: wordH * 3, height: wordH)
+                        .accessibilityLabel("MixFlow")
+                    Text("CREATED BY ALEXMOET")
+                        .font(.system(size: width >= 700 ? 15 : 11, weight: .semibold))
+                        .tracking(width >= 700 ? 1.4 : 0.6)
+                        .foregroundColor(Theme.red)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, width >= 700 ? 36 : 16)
+            .padding(.bottom, width >= 700 ? 28 : 12)
+            .padding(.horizontal, 16)
+            Rectangle().fill(Theme.red).frame(height: 2)
+        }
+        .background(Color.black)
     }
 
     private func header(width: CGFloat) -> some View {
@@ -105,19 +164,17 @@ struct RootView: View {
 
     private var status: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Button(action: session.goHome) {
-                    Text("← Inicio")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(Theme.muted)
-                        .frame(minHeight: 36)
+            if session.screen != .home {
+                HStack {
+                    Button(action: session.goHome) {
+                        Text("← Inicio")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(Theme.muted)
+                            .frame(minHeight: 36)
+                    }
+                    .buttonStyle(.plain)
+                    Spacer(minLength: 8)
                 }
-                .buttonStyle(.plain)
-                Spacer(minLength: 8)
-                Text(AppVersion.label)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(Theme.muted2)
-                    .accessibilityLabel("Versión \(AppVersion.label)")
             }
             Text(title)
                 .font(.system(size: 17, weight: .semibold))
@@ -164,11 +221,11 @@ struct HomeView: View {
                 .padding(.top, 6)
                 .fixedSize(horizontal: false, vertical: true)
             modeRow.padding(.top, 16)
-            Text("Arrastra archivos aquí")
+            Text("Toca MEZCLA para elegir tu archivo")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundColor(.white)
                 .padding(.top, 18)
-            Text("1 archivo = MEZCLA  ·  varios = STEMS  ·  WAV / FLAC / MP3 / M4A / OGG / AIFF")
+            Text("WAV / FLAC / MP3 / M4A / OGG / AIFF")
                 .font(.system(size: 14))
                 .foregroundColor(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -228,8 +285,7 @@ struct HomeView: View {
 
     private func loadDrop(_ providers: [NSItemProvider]) -> Bool {
         guard providers.count <= 1, let provider = providers.first else {
-            session.errorText = "STEMS estará en una próxima versión. Suelta un solo archivo para MEZCLA."
-            session.showError = true
+            session.notice = .error("STEMS estará en una próxima versión. Suelta un solo archivo para MEZCLA.")
             return true
         }
         let type = UTType.fileURL.identifier
@@ -321,9 +377,9 @@ struct LoudnessView: View {
             }
             .padding(.top, 12)
             VStack(spacing: 10) {
-                TouchButton(title: "Personalizado…") { session.showCustom = true }
+                TouchButton(title: "Personalizado…") { session.sheet = .custom }
                 TouchButton(title: "Sin normalizar") { session.chooseLoudness(nil) }
-                TouchButton(title: "Presets…") { session.showPresets = true }
+                TouchButton(title: "Presets…") { session.sheet = .presets }
             }
             .padding(.top, 8)
             Text("Sample rate: \(session.analysis?.sr ?? 44100) Hz (fuente)")
@@ -628,7 +684,6 @@ struct WaveformView: View {
 
 struct DoneView: View {
     @EnvironmentObject private var session: SessionModel
-    @Binding var exporting: Bool
 
     var body: some View {
         Card {
@@ -651,27 +706,14 @@ struct DoneView: View {
                     }
                 }
                 if let url = session.masterURL {
-                    ShareLink(item: url) { Text("Compartir").frame(maxWidth: .infinity, minHeight: 52) }
-                        .buttonStyle(.plain)
-                        .foregroundColor(.white)
-                        .background(Theme.btn)
-                        .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color(white: 0.18), lineWidth: 1))
+                    TouchButton(title: "Compartir") { MixDocuments.share(url: url) }
+                    TouchButton(title: "Guardar en Archivos") { MixDocuments.export(url: url) }
                 }
-                TouchButton(title: "Guardar en Archivos") { exporting = true }
                 TouchButton(title: "Volver al inicio") { session.goHome() }
             }
             .padding(.top, 16)
         }
-        .fileExporter(isPresented: $exporting, document: session.masterURL.map { WavFile(url: $0) }, contentType: .wav) { _ in }
     }
-}
-
-struct WavFile: FileDocument {
-    static var readableContentTypes: [UTType] { [.wav] }
-    var url: URL
-    init(url: URL) { self.url = url }
-    init(configuration: ReadConfiguration) throws { self.url = URL(fileURLWithPath: "/") }
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { try FileWrapper(url: url, options: .immediate) }
 }
 
 struct CustomLoudnessSheet: View {
@@ -690,7 +732,7 @@ struct CustomLoudnessSheet: View {
             .padding(24)
             .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("Personalizado")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { session.showCustom = false } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { session.sheet = nil } } }
         }
         .presentationDetents([.medium])
     }
@@ -722,7 +764,7 @@ struct PresetsSheet: View {
             .padding(24)
             .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("Presets")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { session.showPresets = false } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { session.sheet = nil } } }
         }
     }
 }

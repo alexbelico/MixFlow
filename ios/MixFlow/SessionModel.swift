@@ -8,6 +8,24 @@ enum AppScreen {
     case home, loudness, processing, preview, done
 }
 
+enum AppSheet: String, Identifiable {
+    case custom, presets
+    var id: String { rawValue }
+}
+
+enum AppNotice: Identifiable {
+    case error(String)
+    case warning(String)
+    case interpret
+    var id: String {
+        switch self {
+        case .error: return "error"
+        case .warning: return "warning"
+        case .interpret: return "interpret"
+        }
+    }
+}
+
 struct PreviewPayload {
     var url: URL
     var report: MixLogic.LoudnessReport
@@ -20,18 +38,13 @@ struct PreviewPayload {
 final class SessionModel: ObservableObject {
     @Published var screen: AppScreen = .home
     @Published var stage = "Listo"
-    @Published var detail = "Arrastra archivos aquí · MEZCLA (1 archivo) o STEMS (varios)"
+    @Published var detail = "Toca MEZCLA para elegir tu archivo"
     @Published var step: Int?
     @Published var fraction: Double = 0
     @Published var busy = false
     @Published var headerMode = "home"
-    @Published var errorText: String?
-    @Published var showError = false
-    @Published var warningText: String?
-    @Published var showWarning = false
-    @Published var showImporter = false
-    @Published var showCustom = false
-    @Published var showPresets = false
+    @Published var sheet: AppSheet?
+    @Published var notice: AppNotice?
     @Published var customText = "-11.5"
     @Published var presetName = ""
     @Published var presets: [String: Double] = [:]
@@ -45,7 +58,6 @@ final class SessionModel: ObservableObject {
     @Published var peaks: [Float] = []
     @Published var interpretSummary = ""
     @Published var interpretAmbiguous = false
-    @Published var showInterpret = false
     @Published var feedback = ""
 
     let playback = AudioPlayback()
@@ -86,14 +98,18 @@ final class SessionModel: ObservableObject {
         stage = "Listo"
         step = nil
         fraction = 0
-        detail = "Arrastra archivos aquí · MEZCLA (1 archivo) o STEMS (varios)"
+        detail = "Toca MEZCLA para elegir tu archivo"
         pending = false
         analysis = nil
         previewAnalysis = nil
         currentURL = nil
     }
 
-    func beginImport() { showImporter = true }
+    func beginImport() {
+        MixDocuments.pick { [weak self] url in
+            self?.importURL(url)
+        }
+    }
 
     func importURL(_ url: URL) {
         let ext = url.pathExtension.lowercased()
@@ -178,7 +194,7 @@ final class SessionModel: ObservableObject {
         interpretSummary = "Frase: \"\(MixLogic.normalizeInstruction(raw))\"\n\nInterpreté:\n\(explained.summary)"
         interpretAmbiguous = explained.ambiguous
         pendingFilters = explained.actions
-        showInterpret = true
+        notice = .interpret
     }
 
     func confirmFeedback() {
@@ -255,7 +271,7 @@ final class SessionModel: ObservableObject {
         guard !name.isEmpty else { return }
         if let existing = presets[name] {
             chooseLoudness(existing)
-            showPresets = false
+            sheet = nil
             return
         }
         presets[name] = target ?? suggested.target
@@ -265,7 +281,7 @@ final class SessionModel: ObservableObject {
 
     func loadPreset(_ name: String) {
         guard let value = presets[name] else { return }
-        showPresets = false
+        sheet = nil
         chooseLoudness(value)
     }
 
@@ -275,7 +291,7 @@ final class SessionModel: ObservableObject {
             fail("Fuera de rango. Usa un objetivo entre -30 y -5 LUFS.")
             return
         }
-        showCustom = false
+        sheet = nil
         chooseLoudness(value)
     }
 
@@ -358,16 +374,15 @@ final class SessionModel: ObservableObject {
     private func warnIfNeeded(_ report: MixLogic.LoudnessReport) {
         guard report.status != "unchanged" else { return }
         if report.estimatedSacrificeDB > 3 || report.status != "verified" {
-            warningText = String(format: "Sacrificio ≈ %.1f dB\n%.2f LUFS / %.2f dBTP",
-                                 locale: Locale(identifier: "en_US_POSIX"),
-                                 report.estimatedSacrificeDB, report.finalLUFS, report.finalTruePeakDBTP)
-            showWarning = true
+            let text = String(format: "Sacrificio ≈ %.1f dB\n%.2f LUFS / %.2f dBTP",
+                              locale: Locale(identifier: "en_US_POSIX"),
+                              report.estimatedSacrificeDB, report.finalLUFS, report.finalTruePeakDBTP)
+            notice = .warning(text)
         }
     }
 
     private func fail(_ text: String) {
-        errorText = text
-        showError = true
+        notice = .error(text)
     }
 
     private func caches() -> URL {
