@@ -1,0 +1,74 @@
+name: Build Unsigned IPA
+
+# Manual only. Do not run until the compile is approved.
+# One job: parity tests, then a cached FFmpeg 8.1.1 iOS build, then an unsigned IPA.
+on:
+  workflow_dispatch:
+
+jobs:
+  ipa:
+    name: Unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Parity tests
+        run: swift test --package-path ios
+
+      - name: Cache FFmpeg iOS libraries
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: ios/ThirdParty/ffmpeg
+          key: ffmpeg-8.1.1-ios-arm64-lgpl-${{ hashFiles('ios/scripts/build-ffmpeg-ios.sh') }}
+
+      - name: Build FFmpeg 8.1.1 for iOS arm64
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: bash ios/scripts/build-ffmpeg-ios.sh
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build unsigned app
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project ios/MixFlow.xcodeproj \
+            -scheme MixFlow \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+          APP="$(find "$RUNNER_TEMP/dd/Build/Products" -name 'MixFlow.app' -type d | head -n 1)"
+          test -d "$APP"
+          rm -rf "$RUNNER_TEMP/Payload"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/Payload/MixFlow.app"
+          rm -rf "$RUNNER_TEMP/Payload/MixFlow.app/_CodeSignature"
+          rm -f "$RUNNER_TEMP/Payload/MixFlow.app/embedded.mobileprovision"
+          if codesign -dv "$RUNNER_TEMP/Payload/MixFlow.app" >/dev/null 2>&1; then
+            codesign --remove-signature "$RUNNER_TEMP/Payload/MixFlow.app" || true
+          fi
+          rm -f "$RUNNER_TEMP/MixFlow-unsigned.ipa"
+          (cd "$RUNNER_TEMP" && zip -qry MixFlow-unsigned.ipa Payload)
+          mkdir -p ios/build
+          cp "$RUNNER_TEMP/MixFlow-unsigned.ipa" ios/build/MixFlow-unsigned.ipa
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: MixFlow-unsigned-ipa
+          path: ios/build/MixFlow-unsigned.ipa
+          if-no-files-found: error

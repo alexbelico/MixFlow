@@ -10,3 +10,11 @@ MixFlow_Output/
 *.log
 .DS_Store
 Thumbs.db
+
+# iOS app products. FFmpeg libs are built in CI and are not committed.
+ios/ThirdParty/
+ios/.build/
+ios/MixFlow.xcodeproj/
+ios/build/
+*.ipa
+*.xcarchive
