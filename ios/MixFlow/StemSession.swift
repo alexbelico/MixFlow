@@ -44,7 +44,7 @@ extension SessionModel {
         for url in audio {
             let accessing = url.startAccessingSecurityScopedResource()
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-            let dest = inbox.appendingPathComponent("\(UUID().uuidString)-\(safeFile(url.lastPathComponent))")
+            let dest = inbox.appendingPathComponent(StemLogic.uniqueStemFileName(token: UUID().uuidString, original: safeFile(url.lastPathComponent)))
             do {
                 if FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.removeItem(at: dest) }
                 try FileManager.default.copyItem(at: url, to: dest)
@@ -134,8 +134,8 @@ extension SessionModel {
 
     func chooseStemLoudness(_ value: Double?) {
         target = value
-        stemPlayAfterRender = false
-        renderStemDesk(tag: "PREVIEW_01", keepBase: true)
+        guard stemFinalizing else { return }
+        renderFinalMaster()
     }
 
     func submitStemFeedback() {
@@ -204,6 +204,7 @@ extension SessionModel {
             if let edit = restored.edits[stemTracks[index].id] { stemTracks[index].edit = edit }
             if let offset = restored.offsets[stemTracks[index].id] { stemTracks[index].offsetSeconds = offset }
         }
+        stemPlayAfterRender = true
         renderStemDesk(tag: String(format: "UNDO_%02d", stemHistory.count), keepBase: false)
     }
 
@@ -260,24 +261,14 @@ extension SessionModel {
     }
 
     func acceptStems() {
-        guard let currentURL else { return }
+        guard stemPremasterURL != nil || currentURL != nil else { return }
         playback.stop()
-        let docs = documents()
-        try? FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
-        let dest = versioned(folder: docs, stem: "MixFlow_STEMS")
-        do {
-            try FileManager.default.copyItem(at: currentURL, to: dest)
-        } catch {
-            fail("No se pudo guardar el master. \(error.localizedDescription)")
-            return
-        }
-        masterURL = dest
-        stage = "Master listo"
-        step = 9
-        fraction = 1
-        detail = dest.lastPathComponent
-        screen = .done
-        notice = .exportStems
+        stemFinalizing = true
+        stage = "Elige loudness"
+        step = 8
+        fraction = 0.9
+        detail = "Habitual -10 recomendado. La mesa no estaba normalizada."
+        screen = .stemsLoudness
     }
 
     func exportProcessedStems() {
@@ -410,10 +401,12 @@ extension SessionModel {
                     }
                 }
                 self.masteringStems = true
-                self.stage = "Elige loudness"
-                self.step = 6
-                self.detail = "Habitual -10 recomendado"
-                self.screen = .stemsLoudness
+                self.stemFinalizing = false
+                self.stemPlayAfterRender = true
+                self.stage = "Mesa STEMS"
+                self.step = 7
+                self.detail = "Sin loudness todavía"
+                self.renderStemDesk(tag: "PREVIEW_01", keepBase: true)
             }
         }
     }
@@ -447,10 +440,9 @@ extension SessionModel {
         detail = tag
         busy = true
         let rate = selectedRate
-        let wanted = target
         let playAfter = stemPlayAfterRender
         backend.resetCancel()
-        backend.perform { [backend] () -> (URL, [Float], [URL]) in
+        backend.perform { [backend] () -> (URL, URL, [Float], [URL]) in
             if audible.isEmpty {
                 let seed = planned.compactMap { byID[$0.id] }.first { $0.category != .reference && !$0.isAlignmentReference }
                 guard let seed else { throw MixError("No hay stems para mezclar.") }
@@ -458,7 +450,7 @@ extension SessionModel {
                 try backend.render(input: seed.url, output: silent, filter: "volume=0", sampleRate: rate, onFraction: nil)
                 let heard = dir.appendingPathComponent("heard-\(UUID().uuidString).wav")
                 try FileManager.default.copyItem(at: silent, to: heard)
-                return (heard, [], [])
+                return (heard, heard, [], [])
             }
             var rendered: [URL] = []
             var kept: [URL] = []
@@ -476,13 +468,16 @@ extension SessionModel {
             try backend.amix(inputs: rendered, output: mixed, sampleRate: rate)
             let mixAnalysis = try backend.analyze(mixed, onFraction: nil)
             let master = MixLogic.adaptiveMixFilters(mixAnalysis.snapshot)
-            let payload = try MixPipeline.build(source: mixed, directory: dir, filters: master, tag: tag, target: wanted,
-                                                sampleRate: rate, backend: backend) { _ in }
+            let premaster = dir.appendingPathComponent("\(tag)_premaster.wav")
+            let masterChain = master.joined(separator: ",")
+            try backend.render(input: mixed, output: premaster, filter: masterChain, sampleRate: rate, onFraction: nil)
+            let desk = dir.appendingPathComponent("\(tag)_desk.wav")
+            try backend.render(input: premaster, output: desk, filter: StemLogic.safetyLimiter, sampleRate: rate, onFraction: nil)
             let heard = dir.appendingPathComponent("heard-\(UUID().uuidString).wav")
-            if FileManager.default.fileExists(atPath: heard.path) { try FileManager.default.removeItem(at: heard) }
-            try FileManager.default.copyItem(at: payload.url, to: heard)
+            try FileManager.default.copyItem(at: desk, to: heard)
             let peaks = backend.waveform(heard, bins: 160)
-            return (heard, peaks, kept)
+            print("STEMS desk chain \(StemLogic.deskPlaybackChain(master).joined(separator: ","))")
+            return (heard, premaster, peaks, kept)
         } completion: { [weak self] result in
             guard let self, self.job == token else { return }
             self.busy = false
@@ -490,13 +485,14 @@ extension SessionModel {
             case .failure(let error):
                 if error.localizedDescription == "Cancelado" { self.goHome(); return }
                 self.fail(error.localizedDescription)
-                self.screen = self.currentURL == nil ? .stemsLoudness : .stemsDesk
+                self.screen = .stemsDesk
             case .success(let packed):
+                self.stemPremasterURL = packed.1
                 self.stemAB.commit(path: packed.0.path, acceptingFirst: keepBase)
                 self.stemBaseURL = self.stemAB.firstAccepted.map { URL(fileURLWithPath: $0) }
                 self.currentURL = URL(fileURLWithPath: self.stemAB.latest ?? packed.0.path)
-                self.stemProcessed = packed.2
-                self.peaks = packed.1
+                self.stemProcessed = packed.3
+                self.peaks = packed.2
                 self.pending = false
                 self.stage = "Mesa STEMS"
                 self.step = 8
@@ -514,6 +510,64 @@ extension SessionModel {
                 self.stemRenderAgain = false
                 self.stemPlayAfterRender = true
                 self.renderStemDesk(tag: "KNOB_\(self.stemHistory.count)", keepBase: false)
+            }
+        }
+    }
+
+    private func renderFinalMaster() {
+        guard let premaster = stemPremasterURL, let dir = stemWork else {
+            fail("No hay mezcla para masterizar.")
+            return
+        }
+        job += 1
+        let token = job
+        playback.stop()
+        screen = .processing
+        stage = target == nil ? "Exportando sin normalizar…" : "Normalizando loudness…"
+        step = 9
+        fraction = 0.92
+        detail = target.map { "\($0) LUFS" } ?? "Sin normalizar"
+        busy = true
+        let wanted = target
+        let rate = selectedRate
+        backend.resetCancel()
+        backend.perform { [backend] () -> URL in
+            let out = dir.appendingPathComponent("FINAL_MASTER.wav")
+            if wanted == nil {
+                try backend.render(input: premaster, output: out, filter: StemLogic.safetyLimiter, sampleRate: rate, onFraction: nil)
+                return out
+            }
+            let payload = try MixPipeline.build(source: premaster, directory: dir, filters: [], tag: "FINAL", target: wanted,
+                                                sampleRate: rate, backend: backend) { _ in }
+            return payload.url
+        } completion: { [weak self] result in
+            guard let self, self.job == token else { return }
+            self.busy = false
+            switch result {
+            case .failure(let error):
+                if error.localizedDescription == "Cancelado" { self.goHome(); return }
+                self.fail(error.localizedDescription)
+                self.screen = .stemsLoudness
+            case .success(let url):
+                let docs = self.documents()
+                try? FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+                let dest = self.versioned(folder: docs, stem: "MixFlow_STEMS")
+                do {
+                    if FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.removeItem(at: dest) }
+                    try FileManager.default.copyItem(at: url, to: dest)
+                } catch {
+                    self.fail("No se pudo guardar el master. \(error.localizedDescription)")
+                    self.screen = .stemsLoudness
+                    return
+                }
+                self.masterURL = dest
+                self.currentURL = dest
+                self.stage = "Master listo"
+                self.step = 9
+                self.fraction = 1
+                self.detail = dest.lastPathComponent
+                self.screen = .done
+                self.notice = .exportStems
             }
         }
     }

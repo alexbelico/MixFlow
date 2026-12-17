@@ -74,6 +74,8 @@ final class SessionModel: ObservableObject {
     var stemPlayAfterRender = false
     var stemRenderAgain = false
     var stemAudition = 0
+    var stemPremasterURL: URL?
+    var stemFinalizing = false
     var stemAB = StemLogic.PreviewPair()
     var stemBaseURL: URL?
     var stemProcessed: [URL] = []
@@ -141,6 +143,8 @@ final class SessionModel: ObservableObject {
         stemPlayAfterRender = false
         stemRenderAgain = false
         stemAudition += 1
+        stemPremasterURL = nil
+        stemFinalizing = false
     }
 
     func beginImport() {

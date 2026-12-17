@@ -102,7 +102,7 @@ struct StemsLoudnessView: View {
             Text("SUGERENCIA: Habitual (-10 LUFS)")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundColor(Theme.red)
-            Text("La mezcla usa amix sin normalizar. Después entra la cadena de master de MEZCLA y el loudness que elijas.")
+            Text("La mesa ya está mezclada, sin normalizar. Esto solo crea el WAV final.")
                 .font(.system(size: 14))
                 .foregroundColor(Theme.muted)
                 .padding(.top, 8)
@@ -265,7 +265,7 @@ struct StemsDeskView: View {
         VStack(spacing: 8) {
             if width >= 760 {
                 HStack(spacing: 8) {
-                    TouchButton(title: "Renderizar y oír", filled: true) { session.previewStemDesk() }
+                    TouchButton(title: "Escuchar mezcla", filled: true) { session.previewStemDesk() }
                     TouchButton(title: "A · primera") { session.playStemAB(first: true) }
                     TouchButton(title: "B · última") { session.playStemAB(first: false) }
                 }
@@ -276,7 +276,7 @@ struct StemsDeskView: View {
                     TouchButton(title: "Aceptar", filled: true) { session.acceptStems() }
                 }
             } else {
-                TouchButton(title: "Renderizar y oír", filled: true) { session.previewStemDesk() }
+                TouchButton(title: "Escuchar mezcla", filled: true) { session.previewStemDesk() }
                 TouchButton(title: "A · primera") { session.playStemAB(first: true) }
                 TouchButton(title: "B · última") { session.playStemAB(first: false) }
                 TouchButton(title: "Reproducir") { session.playStemPreview() }
@@ -284,7 +284,7 @@ struct StemsDeskView: View {
                 TouchButton(title: "Undo") { session.undoStemDesk() }
                 TouchButton(title: "Aceptar", filled: true) { session.acceptStems() }
             }
-            Text("A es la primera mezcla. B y Reproducir tocan la última. Un fader, mute o una frase vuelven a renderizar y suenan solos.")
+            Text("A es la primera mezcla. B y Reproducir tocan la última, sin loudness. Un cambio se vuelve a mezclar y suena solo. Aceptar pide el loudness del WAV final.")
                 .font(.system(size: 12))
                 .foregroundColor(Theme.muted2)
             if !session.stemFilterLog.isEmpty {

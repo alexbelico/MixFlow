@@ -84,6 +84,18 @@ enum StemLogic {
 
     static let alignScoreThreshold = 0.20
 
+    /// Desk playback limiter, about -1 dBFS. Not the loudness stage.
+    static let safetyLimiter = "alimiter=limit=0.8912509381:attack=5:release=80:level=false"
+
+    static func uniqueStemFileName(token: String, original: String) -> String {
+        "\(token)-\(original)"
+    }
+
+    /// Master EQ from the mix, plus a limiter. No loudnorm and no loudness gain.
+    static func deskPlaybackChain(_ master: [String]) -> [String] {
+        master + [safetyLimiter]
+    }
+
     // Corrective thresholds. A band is cut only when its measured share is above the line.
     // HPF: sub_20_60 >= 0.12 → 80 Hz, >= 0.06 → 60 Hz.
     // Mud: lowmid_150_350 >= 0.26 → -1.5 dB @ 300 Hz, >= 0.20 → -0.8 dB.

@@ -108,6 +108,27 @@ final class StemLogicTests: XCTestCase {
         XCTAssertEqual(filters, ["equalizer=f=3500:t=q:w=1:g=0.70"])
     }
 
+    func testCategoryPickerReferenceIsNotAPlaybackInput() {
+        var tracks = [
+            StemLogic.StemSource(id: "v1", name: "voz versos.wav", category: .leadVerse, reference: false),
+            StemLogic.StemSource(id: "v2", name: "voz versos 2.wav", category: .leadVerse, reference: false),
+            StemLogic.StemSource(id: "b1", name: "backs.wav", category: .backs, reference: false),
+            StemLogic.StemSource(id: "b2", name: "backs 2.wav", category: .backs, reference: false),
+            StemLogic.StemSource(id: "beat", name: "beat.wav", category: .beat, reference: false),
+            StemLogic.StemSource(id: "ref", name: "guia.wav", category: .leadVerse, reference: false),
+        ]
+        tracks[5].category = .reference
+        tracks[5].reference = true
+        let planned = StemLogic.plan(tracks)
+        XCTAssertEqual(planned.first { $0.id == "ref" }?.included, false)
+        XCTAssertEqual(planned.filter(\.included).map(\.id), ["v1", "v2", "b1", "b2", "beat"])
+        XCTAssertNotEqual(StemLogic.uniqueStemFileName(token: "a", original: "voz.wav"),
+                          StemLogic.uniqueStemFileName(token: "b", original: "voz.wav"))
+        let desk = StemLogic.deskPlaybackChain(["highpass=f=28:p=2"])
+        XCTAssertEqual(desk.last, StemLogic.safetyLimiter)
+        XCTAssertFalse(desk.contains { $0.contains("loudnorm") || $0.contains("aresample=176400") })
+    }
+
     func testRenderPlanExcludesReferenceAndAppliesEdits() {
         let heavy = StemLogic.Measure(sub: 0.13, lowmid: 0.27, presence: 0.26, high: 0.17, lra: 15, crestDB: 20, rmsDB: -20)
         let vocal = StemLogic.StemSource(id: "v", name: "voz principal.wav", category: .leadVerse, reference: false,
