@@ -423,7 +423,7 @@ final class SessionModel: ObservableObject {
 
 enum MixPipeline {
     static func build(source: URL, directory: URL, filters: [String], tag: String, target: Double?, sampleRate: Int,
-                      backend: FFmpegBackend, progress: (MixLogic.MixProgress) -> Void) throws -> PreviewPayload {
+                      backend: FFmpegBackend, progress: @escaping (MixLogic.MixProgress) -> Void) throws -> PreviewPayload {
         let regular = filters.filter { !$0.hasPrefix("MIXSEL:") }
         let selective = filters.filter { $0.hasPrefix("MIXSEL:") }
         let base = directory.appendingPathComponent("\(tag)_base.wav")
